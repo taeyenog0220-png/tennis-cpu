@@ -1,0 +1,169 @@
+# Tennis under any sky
+
+A playable one-on-one 3D tennis simulator that ends with a highlight film of that very match.
+It is built on laws, not on scenes: a few dials (hour, clouds, rain, warmth, wind, ball, racket ...) go into one world, and flight, bounce, bodies, clothes, light and sound all follow from it.
+
+The physics, the renderers, the sound, the computer opponent and the film direction are written from scratch. Everything runs on the CPU.
+No GPU, engine, 3D/physics/rendering library, model, texture, photo, recording or keyframe is used. It uses only:
+
+- Python and its standard library, and numpy for arrays
+- C++ with AVX2, compiled on first use by the clang inside the `ziglang` pip package
+- ffmpeg with software x264, to pack the frames into an mp4
+
+| File | Contents |
+|---|---|
+| `play.cmd` | the game |
+| `highlight.mp4` | the film: 1280x720, 30 fps, 600 frames, silent, no text |
+| `debug.mp4` | the same shots showing only the simulation: particles, springs, grids |
+| `build.ps1` | rebuilds both videos from source |
+| `photos/` | pictures taken in the photo mode of the game |
+| `cloud/` | how to let free outside computers do the heavy light computation (optional) |
+| `src/`, `src/native/` | all source code (Python, C++) |
+| `NOTES.md` | wishes, findings and decisions (Korean) |
+
+## Run
+
+Play (on a new computer run `build.ps1` once first; it installs the packages into `lib/`):
+
+```powershell
+.\play.cmd
+```
+
+Rebuild the film and the debug video:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+If the build is interrupted, add `-Resume` to continue from the last finished frame. `-Spp` sets the samples per pixel, `-Seed` chooses another match.
+
+Check the laws against numbers one can look up (2 seconds), and see the same stroke in every weather:
+
+```powershell
+$env:PYTHONPATH='lib'; python src\laws.py
+```
+
+You need Windows, Python 3.10 or newer, and a processor with AVX2.
+
+## Controls
+
+The menu offers 1 player against the computer, 2 players on one keyboard, or 3 watching the computer play itself. **L** changes the length of the match.
+
+| | Move | Drive | Flat | Slice | Lob |
+|---|---|---|---|---|---|
+| Player 1 (near side) | W A S D | F | G | V | B |
+| Player 2 (far side) | arrow keys | 1 or , | 2 or . | 3 or / | 4 or M |
+
+- Hold a shot key as the ball comes: the player steps in and swings. Hold left or right to aim. A shot key also serves.
+- **TAB** opens the dials; turn them with the mouse while the match goes on. Buttons choose a whole weather (CLEAR NOON, SUNRISE, SUNSET, NIGHT, RAIN, STORM, SNOW, DESERT) and the size of the picture.
+- **F11** whole screen. **P** stops time for the photo mode: arrows turn the camera, W and S change the distance, 1 and 2 choose the player, Enter saves a picture in `photos/`.
+- When the match ends, its film is made automatically as `highlight_game.mp4`. Esc skips it, stops a match, or quits from the menu.
+
+Options: `--ai`, `--two`, `--demo` skip the menu; `--weather RAIN` starts with a preset; `--size 720|1080|1440` fixes the picture size; `--mute`; `--quality full` renders the film after the match at 32 samples instead of 12, `--quality none` makes no film.
+
+### The dials
+
+Hour, day of the year, latitude, direction of the court, clouds, rain or snow, warmth, humidity, altitude, wind, its direction, gusts, dust, lamps (automatic, on, off), ball (4 kinds), racket (graphite, aluminium, wood, steel), string tension, pace of the weather, pace of the clock, volume.
+
+There is no rain mode or snow mode. The amount that falls is one number; warmth and humidity decide whether it comes down as rain or snow. The same tennis stroke in each weather, from `laws.py`:
+
+| | Lands at | Pushed sideways | Bounces up to | Air |
+|---|---|---|---|---|
+| CLEAR NOON | 8.31 m | 0.16 m | 1.06 m | 1.171 kg/m3 |
+| SUNRISE | 7.70 m | 0.08 m | 0.86 m | 1.226 |
+| SUNSET | 8.03 m | 0.16 m | 0.95 m | 1.200 |
+| NIGHT | 8.03 m | 0.12 m | 0.97 m | 1.191 |
+| RAIN | 8.18 m | 0.40 m | 0.72 m | 1.220 |
+| STORM | 9.42 m | 1.13 m | 0.81 m | 1.191 |
+| SNOW | 7.72 m | 0.24 m | 0.05 m | 1.263 |
+| DESERT | 9.69 m | 0.53 m | 1.23 m | 1.036 |
+
+## Simulation
+
+| What | How |
+|---|---|
+| World | Sun from date, hour and latitude; air density, speed of sound and evaporation from warmth, humidity and altitude; balances of water, snow and ice on the court; wind that grows with height, is sheltered by the stands and has turbulent gusts |
+| Players | 21 point masses and 23 rigid links (racket included) at 600 steps per second, links solved exactly. A controller only applies forces: muscles, swing forces and a ground reaction inside the friction cone. Shoes grip less on water, ice, snow and sand. Knees, elbows and the trunk have limits, solved together with the links; `src/joints.py` counts every violation |
+| Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
+| Muscles under the skin | 31 on each side of the body: they thicken when they shorten and keep their volume, tighten with effort, and their tendons show only under load |
+| Inside the players | Work, breath, heart, tiredness and glare change speed, posture and accuracy, and move the face: straining, panting, blinking, squinting, joy and disappointment |
+| Ball | Drag and lift from spin and speed in the air of the moment; the bounce depends on speed, warmth, inner pressure, water and snow; the felt soaks up water; off-centre hits lose speed |
+| Sweat and wet clothes | Sweat glands by body region, film, beads, evaporation; soaked cloth is heavier, darker and clings |
+| Net, clothes, hair | 97 x 9 mass-spring net under a 420 N cable; position-based cloth on a fixed material clock of 90 steps per second, moved only by the body, wind and weight; hair strands, all moved by the wind |
+| Close-ups | Ball shell of 2,562 points against a 16 x 19 string bed, 6-microsecond steps; droplets with gravity and drag; ripples from a wave equation |
+| Sound | No recordings. Ball shell, string bed and racket frame ring at their own frequencies, excited by strength and place of the hit. Sound travels at the speed of the day, is swallowed by the air, reflected by ground, walls and stands, muffled by snow, and reaches the two ears differently. Also shoes, breath, grunts, net, rain, wind, lamps, birds and crickets |
+
+## Rendering
+
+**Film: a path tracer (`src/native/film.h`)**
+
+- An 8-wide tree with AVX2 whose boxes move during the shutter time; refraction and reflection in drops, reflection in the wet court, soft shadows, depth of field from a thin lens, motion blur, light scattering in haze.
+- The sky is computed from scattering in air, ozone, dust and clouds, so sunrise, noon, sunset and night are the same law with another sun.
+- Samples are spread evenly inside each pixel; edges get about three times as many as flat areas, noisy tiles more. An own noise filter, bloom and a film curve follow.
+- Things thinner than a pixel (rain, snow, seams, stripes) are not left to chance: the share of the pixel that they cover is computed.
+- Hair scatters light like a fibre: reflection, light through it, and light reflected inside it.
+
+**Game (`src/native/game.h`, `relight.h`)**
+
+- How light travels between sky, lamps, court, stands and trees is measured once and stored as transport coefficients. They hold for every hour and weather: the game multiplies them with the sky of the moment, so turning a dial relights the stadium at once.
+- Players, rackets, ball, their shadows and their reflections in the wet court are ray-traced in every picture, 1 to 4 new samples per pixel and more along edges, carried over along the motion. The number adapts to hold the frame rate.
+- Racket strings are about six times thinner than a pixel, so their coverage is computed instead of sampled.
+- Rain, snow, footprints, ripples and hot shimmering air are computed live.
+
+## Measured
+
+Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
+
+**Game at 1280x720** (whole matches played by a script, all kinds of weather, picture rate held at 32.5 per second):
+
+| Match | Average | Seconds below 30 | Slowest second |
+|---|---|---|---|
+| 1 player, 3 min 10 s | 31.6 fps | 22 of 185, all but one after 2 min 40 s | 23.6 fps |
+| 2 players, 2 min 35 s, with a stop in the photo mode | 30.8 fps | 32 of 148 | 22.2 fps |
+
+**The goal of never falling below 30 is not reached on this laptop.** It holds for the first two to three minutes. Then the laptop lowers its own clock (measured: from 191 % to 73 % of the nominal clock within two and a half minutes), and the rate falls to 22 to 29 fps for a while. The game answers by taking fewer samples. The physics never slowed down in any of these matches.
+
+**Film** (match seed 26, won 5 to 1): 600 frames, 32 samples per pixel and more in noisy tiles, 10,551 s, about 17.6 s per frame. The whole build, with match, cloth, water and debug video (62 s), took 10,701 s = 2 h 58 min. That is within the limit of 3 hours, but only by a minute and a half: the processor was hot throughout, and with other programs running it can take longer. `-Spp 24` leaves more room.
+
+**Light of the stadium** (once per picture size, already done): 38 s for 720 lines and 113 s for 1080 at 768 samples, 146 s for 1440 at 512.
+
+## Heavy computation outside this computer
+
+The slow part, measuring how light travels, can be done by free outside computers beforehand; the game then only reads the result, so the network does not delay a picture. This is prepared but **has not been run**: it needs a public GitHub repository of yours. The three steps are in `cloud/README.md`.
+Without it this computer measures the light itself. The files now in `build/` were measured here.
+Live pictures from outside are not built yet. The round trip to servers in Seoul was measured at 8 to 10 ms, less than the 28 ms it takes to draw a picture here, so it is possible in principle; see `NOTES.md`.
+
+## Remaining shortcomings
+
+**Picture**
+
+- It does not reach the look of a photograph. Close up, skin, hair and above all the face are recognisably computer-made.
+- Very faint noise is removed by a filter, so the film is not free of filtering. Light that a drop far from the lens gathers on the ground is limited, which weakens such patterns.
+- Trees do not sway, no leaves blow about, breath is not visible in the cold, and there are no drops on the lens. There are no spectators.
+- Clouds dim the sun as they pass but throw no moving shadow edges on the court. The moon is only an even glow.
+- Rain close to the camera can draw long streaks. Water and glass focus no light patterns.
+- In the game the far player is small, and the ball is drawn 20 % larger so it can be seen.
+
+**Physics**
+
+- Balance and trunk rotation get direct help from the controller. At contact, most of the error in racket face and speed is corrected, as a stand-in for the last adjustment of the wrist.
+- Muscles shape the skin and tire, but the joints are moved by forces, not by the muscles themselves. Fingers do not move one by one.
+- Cloth misses its own targets: in fast strokes it sinks up to 42 to 52 mm into the body, single threads of the mesh stretch by 150 to 318 % at the worst spot (the goal was 6 %), and sleeves flutter by 2 to 5 mm. At rest it is still within half a second.
+- One of 34,644 trunk samples passed its limit, by 0.4 degrees.
+- Nine of ten points end with a winner, far more than in real tennis.
+- Limbs do not collide with each other, so an arm can rarely pass through the body.
+- Sweat, wet cloth and splashes are simplified laws with chosen constants.
+- A ball hardly bounces in deep snow, so serves there are nearly always aces.
+- The two close-ups start from the match's impact but are simulated separately.
+- No lets, no tie-breaks and no sets: a match goes to a number of games.
+- The movement laws rest on articles and measurements about professional players; no match footage was analysed.
+
+**Speed**
+
+- The frame rate depends on the heat of the processor; after two to three minutes it falls below 30 for a while (see Measured).
+- 1080 and 1440 lines do not hold 30 pictures per second for long on this laptop; the automatic size then steps down to 720.
+
+**Not tested**
+
+- Play was tested by a script pressing the keys, not by people at the keyboard. The sound was checked by its numbers, not by listening.
+- Other computers were not tested.
