@@ -1,0 +1,22 @@
+# Builds the engine and, as part of the game's data, measures the light of the stadium (src/bake.py).
+name: light
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  bake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      matrix:
+        size: [1280x720, 1920x1080, 2560x1440]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install numpy ziglang
+      - run: python src/bake.py ${{ matrix.size }}
+      - run: gh release view light || gh release create light --notes "Light of the stadium, measured ahead" || true
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: gh release upload light build/light_*.bin --clobber
+        env: { GH_TOKEN: '${{ github.token }}' }
