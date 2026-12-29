@@ -143,6 +143,10 @@ Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
 
 **Film** (match seed 26, won 5 to 1): 600 frames, 32 samples per pixel and more in noisy tiles, 10,551 s, about 17.6 s per frame. The whole build, with match, cloth, water and debug video (62 s), took 10,701 s = 2 h 58 min. That is within the limit of 3 hours, but only by a minute and a half: the processor was hot throughout, and with other programs running it can take longer. `-Spp 24` leaves more room.
 
+That measurement is of an earlier version and match; the film build has not been timed again since the bodies, clothes and contact laws changed.
+
+**4K films** (match seed 68, won 5 to 2): 1500 pictures at 14 paths per pixel and more, 51 jobs on free computers of GitHub (one for the simulation, 50 for the pictures), 3 h 24 min from start to end, 48.4 hours of machine time. The longest job took 91 min. `highlight.mp4` in this folder is the 4K highlight made smaller, not a separate render.
+
 **Light of the stadium** (once per picture size, already done): 38 s for 720 lines and 113 s for 1080 at 768 samples, 146 s for 1440 at 512.
 
 ## Heavy computation outside this computer
@@ -178,6 +182,7 @@ Live pictures from outside are not built yet. The round trip to servers in Seoul
 
 **Speed**
 
+- Cleaning the noise out of the 4K pictures leaves the court and the cloth a little soft and paint-like when seen from very near.
 - The frame rate depends on the heat of the processor; after two to three minutes it falls below 30 for a while (see Measured).
 - 1080 and 1440 lines do not hold 30 pictures per second for long on this laptop; the automatic size then steps down to 720.
 
