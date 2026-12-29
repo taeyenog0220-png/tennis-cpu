@@ -399,15 +399,15 @@ static void step(Body &s, double dt) {
   pole=flat(pole,reachR)-transport(fc,nrm(rc-UP),reachR)*.83;
   d3 e = ik(x[SHR], x[WRR], s.uarm, s.farm, pole); A[ELR] += .5 * racc[0] + 500. * (e - x[ELR]) + 32. * ((v[SHR] + v[WRR]) * .5 - v[ELR]);
   // free arm
-  d3 hl; double wn = 15.; const bool ps = mode == PREP || mode == SWING;
+  d3 hl; double wn = 15.; bool loose = false; const bool ps = mode == PREP || mode == SWING;
   if (s.toss > 0 && s.tT > 0) { double Te = fmax(s.tT, .012); hl = cl(s.tT > .016 ? fb(x[HDL], v[HDL], s.tc, s.tu, Te) : ((d3)s.tu - v[HDL]) / .008, 600); if (s.has_treq > 0) s.tdob = cl((d3)s.tdob * .995 + .3 * ((d3)s.treq - (d3)s.goth), 500); else s.tdob = O; s.has_treq = 1; s.treq = hl; hl += (d3)s.tdob; }
   else {
     d3 g; if (s.has_reach > 0) g = s.reach, wn = 22.;
     else if (serve && mode == SWING) g = o - rc * .08 - UP * (.26 * k) + fc * .19;      // folds in front of the belly and stops the turn
     else if (mode == PREP && serve) g = s.toss > 0 ? o - rc * .10 + UP * (.52 * k) + fc * .20 : o - UP * (.42 * k) + fc * .40 - rc * .08;
-    else if (ps && sw && q > 0 && !serve) { g = mode == PREP ? o + fc * (.50 * k) - rc * .30 - UP * (.08 * k) : o - rc * (.64 * k) - UP * (.04 * k) + fc * .16; if (mode == SWING) wn = 27.; }      // points at the ball, then opens wide to the other side: it stops the turn of the chest and keeps the balance
+    else if (ps && sw && q > 0 && !serve) { g = mode == PREP ? o + fc * (.50 * k) - rc * .30 - UP * (.08 * k) : o - rc * (.64 * k) - UP * (.04 * k) + fc * .16; loose = true; if (mode == SWING) wn = 27.; }      // points at the ball, then opens wide to the other side: it stops the turn of the chest and keeps the balance
     else if ((ps && sw && q < 0) || (mode == FOLLOW && q < 0 && two && s.t_mode < .45)) { if (two) g = x[GRP] + ra * .085, wn = 30.; else if (mode == PREP) g = x[GRP] + ra * .22, wn = 22.; else g = o - rc * .45 - fc * .30 - UP * (.22 * k); }
-    else if (mode == FOLLOW && q > 0 && !serve && s.t_mode <= .10) g = o - rc * (.62 * k) - UP * (.04 * k) + fc * .16, wn = 27.;
+    else if (mode == FOLLOW && q > 0 && !serve && s.t_mode <= .10) g = o - rc * (.64 * k) - UP * (.04 * k) + fc * .16, wn = 27., loose = true;
     else if (mode == FOLLOW && q > 0 && !serve) g = x[GRP] + ra * .16;      // catches the racket at the throat over the other shoulder
     else if (mode == FOLLOW) { g = q > 0 ? o - rc * .30 - UP * (.25 * k) + fc * .25 : o - rc * .42 - fc * .15 - UP * (.3 * k); if (serve) g = o - rc * .12 - UP * (.35 * k) + fc * .22; }
     else if (mode == WIN) g = o - rc * .34 + UP * (.42 * k) + fc * .10, wn = 11.;
@@ -417,9 +417,10 @@ static void step(Body &s, double dt) {
     else if (mode == IDLE && s.habit == 3) g = o - rc * .25 - UP * (.06 * k) + fc * .27 + UP * (.06 * sin(2 * PI * 2.2 * s.t_mode)), wn = 14.;      // a fist after a hard point
     else if (mode == IDLE || mode == SERVE_WAIT) { g = o - rc * .24 - UP * (.46 * k) + fc * (mode == SERVE_WAIT ? .22 : .06); if (run > .1) g += fc * (.2 * sin(2 * PI * s.phase) * fmin(1, run * 2)); wn = 10.; }
     else { g = x[GRP] + ra * .25; if (run > .5) g = o - rc * .22 - UP * (.25 * k) + fc * (.18 + .30 * sin(2 * PI * s.phase + PI)); }
-    hl = cl(wn * wn * (g - x[HDL]) + 1.8 * wn * (bv - v[HDL]), 200);
+    if (loose) { const d3 u = nrm(x[WRL] - x[ELL]) * s.hand; hl = cl(wn * wn * (g - u - x[WRL]) + 1.8 * wn * (bv - v[WRL]), 200); A[HDL] += 1500. * (x[WRL] + u - x[HDL]) + 60. * (v[WRL] - v[HDL]); }      // an empty hand is carried by the arm: the wrist leads, the hand trails in line with the forearm
+    else hl = cl(wn * wn * (g - x[HDL]) + 1.8 * wn * (bv - v[HDL]), 200);
   }
-  A[HDL] += hl; d3 lw = x[HDL] + nrm(x[ELL] - x[HDL]) * s.hand; A[WRL] += 700. * (lw - x[WRL]) + 38. * (v[HDL] - v[WRL]) + hl; e = ik(x[SHL], x[WRL], s.uarm, s.farm, flat(-UP * .8 - rc * .5 - fc * .2,reachL)-transport(fc,nrm(-rc-UP),reachL)*.83); A[ELL] += .5 * hl + 500. * (e - x[ELL]) + 32. * ((v[SHL] + v[WRL]) * .5 - v[ELL]);
+  A[HDL] += hl; d3 lw = x[HDL] + nrm(x[ELL] - x[HDL]) * s.hand; A[WRL] += (loose ? O : 700. * (lw - x[WRL]) + 38. * (v[HDL] - v[WRL])) + hl; e = ik(x[SHL], x[WRL], s.uarm, s.farm, flat(-UP * .8 - rc * .5 - fc * .2,reachL)-transport(fc,nrm(-rc-UP),reachL)*.83); A[ELL] += .5 * hl + 500. * (e - x[ELL]) + 32. * ((v[SHL] + v[WRL]) * .5 - v[ELL]);
   // Disturbance feedback may demand an unreachable strike. Limit muscle
   // force before reacting it on the torso, especially at a locked-out arm.
   if(mode==SWING || s.has_treq>0) {

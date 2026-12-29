@@ -48,6 +48,7 @@ class SoftBall:
         s.L = np.linalg.norm(s.x[s.e[:, 0]] - s.x[s.e[:, 1]], axis=1)
         s.k = np.concatenate([np.full(len(e), 9500.), np.full(len(bend), 9000.)])
         s.V0 = s.vol()
+        s.c = .60                                                 # rubber and felt soak up the short waves of the wall within half a millisecond
         s.p0 = 0.9e5
         s.u0 = s.u * B.R
         s.ks = 8.                                                 # 3 mm rubber wall: resists large shape change as a whole
@@ -61,7 +62,7 @@ class SoftBall:
         d = s.x[j] - s.x[i]
         l = np.sqrt((d * d).sum(1))
         rv = ((s.v[j] - s.v[i]) * d).sum(1) / l
-        t = ((l - s.L) * s.k + .15 * rv) / l
+        t = ((l - s.L) * s.k + s.c * rv) / l
         F = np.zeros_like(s.x)
         a, b, c = s.x[s.f[:, 0]], s.x[s.f[:, 1]], s.x[s.f[:, 2]]
         nn = np.cross(b - a, c - a) / 6

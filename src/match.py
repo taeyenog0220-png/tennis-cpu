@@ -306,7 +306,7 @@ class Match:
             if p[1] > 1.75 * me.k:
                 continue
             for sd in (1, -1):
-                reach = .95 if sd > 0 else (.62 if me.two else .72)
+                reach = .92 if sd > 0 else (.62 if me.two else .72)
                 drop = max(0, p[1] - 1.25) * .25
                 P = np.array([p[0], 0, p[2]]) - r * sd * (reach - drop) * me.k - f * (.30 if sd > 0 else .42) * me.k
                 e = P - com
@@ -316,6 +316,8 @@ class Match:
                 if human and d > 4.2:
                     continue
                 c = abs(p[1] - 1.0) * .9 + max(0, need - t) * 14 + (.10 if sd < 0 else 0) + max(0, abs(p[2]) - 13.4) * .35 + d * .10
+                away = -float(e @ r) * sd                                       # a ball at the body: is there time to step aside for this stroke?
+                c += 5 * max(0, away * (1 - min(1., t / (2 * math.sqrt(d / 7) + .22))) - (.10 if sd > 0 else .30)) if away > 0 else 0
                 if nb + nb0 == 0:
                     c += .7 if not s.rush[i] else -.6
                 if best is None or c < best[0]:
@@ -390,7 +392,7 @@ class Match:
 
     def start_swing(s, me):
         sw = me.swing
-        if not sw.get('serve') and sw['c'][1] < me.k:
+        if not sw.get('serve') and sw['c'][1] < 1.2*me.k:
             # Turning the shaft in the requested string plane preserves the shot.
             # Use that freedom when the planned grip would lock the elbow.
             center = (me.x[HPL]+me.x[HPR])*.5
@@ -398,7 +400,7 @@ class Match:
             sh = me.x[SHR] + drift*[1, 0, 1]
             d = sw['c'] - sh
             reach = np.linalg.norm(d - sw['a']*HEAD_C)
-            slack = (me.uarm + me.farm + me.hand)*.90
+            slack = (me.uarm + me.farm + me.hand)*.84
             if reach > slack:
                 radial = nrm(d - sw['n']*(sw['n'] @ d))
                 amount = min(.45, 2.5*(reach-slack))
