@@ -7,7 +7,7 @@ from player import Player
 
 
 def spec(i):
-    return Player(1, .945, True, half_sh=.172, half_hp=.098) if i else Player(-1, 1.0, False)
+    return Player(1, .945, True, half_sh=.172, half_hp=.098) if i else Player(-1, 1.0, False, half_sh=.190, legs=.022)
 
 
 def make_players():

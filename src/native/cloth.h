@@ -97,7 +97,7 @@ struct Cloth {
       float w = wet.empty() ? 0 : wet[i], st = smoothstep(.22f, .75f, w);
       float mass = (.150f + .230f * w) * area[i];
       im[i] = 1 / mass;
-      float th = wet.empty() ? thick : mix(max(thick, rel[i] + .0055f), max(.003f, rel[i] + .0042f), st);
+      float th = wet.empty() ? thick : mix(max(thick, rel[i] + .0050f), max(.003f, rel[i] + .0042f), st);
       // Pressure normal to a porous sheet gives both drag and lift. Implicit drag cannot reverse the flow.
       float exposed = smoothstep(0, .065f, gap[i]);
       float3 air = mix(skin, wind, .25f + .75f * exposed), flow = air - v[i], N = nn[i];
@@ -105,7 +105,7 @@ struct Cloth {
       float dn = k * 1.12f * fabs(vn), ds = k * .045f * length(flow);
       float3 vel = v[i] + N * (vn * dn / (1 + dn)) + (flow - N * vn) * (ds / (1 + ds));
       // Squeeze-film loss and fibre friction act in the moving frame, never against world translation.
-      float drag = loss + 16.f + 49.f * (1 - exposed) + 25.f * st;
+      float drag = loss + 30.f + 60.f * (1 - exposed) + 25.f * st;
       vel = skin + (vel - skin + F3(0, -9.81f * dt, 0)) / (1 + drag * dt);
       float3 z = x[i] + dt * vel;
       float spring = pin[i] * 22000.f;

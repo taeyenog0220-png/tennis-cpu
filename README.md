@@ -110,7 +110,21 @@ There is no rain mode or snow mode. The amount that falls is one number; warmth 
 - Racket strings are about six times thinner than a pixel, so their coverage is computed instead of sampled.
 - Rain, snow, footprints, ripples and hot shimmering air are computed live.
 
+## Players and outside material
+
+The bodies of the players are a scanned human mesh, driven by the bones of the simulation. Faces and skin are blends of several characters, reshaped in `src/beauty.py`; nobody real is depicted. Hair, clothes, shoes and rackets are made by the code.
+
+| Material | Source | Licence |
+|---|---|---|
+| Body mesh, pose correctives, face shapes | Meta Momentum Human Rig (MHR) | Apache-2.0 |
+| Skin pictures and face shapes | Microsoft Rocketbox: Sports_Male_04, Sports_Male_02, Male_Adult_09, Sports_Female_01, Female_Adult_13 | MIT |
+
+`src/human.py` fits the mesh to the bones, `src/skin.py` paints it, `src/wrap.py` moves a downloaded character onto the same mesh. `highlight.mp4` was rendered before these players existed and still shows the former ones.
+
 ## Measured
+
+With the new players: 45 s of play at 1280x720 ran at 32.4 pictures per second, slowest second 32.2. The longer runs below were measured with the former players.
+
 
 Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
 

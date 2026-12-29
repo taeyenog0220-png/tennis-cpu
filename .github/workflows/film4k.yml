@@ -1,0 +1,61 @@
+# The two 4K films: one computer simulates cloth and water, many trace the pieces. CPU only. The finished players and the recorded match come from the release "data".
+name: film4k
+on:
+  workflow_dispatch:
+    inputs:
+      spp: { description: 'light paths per pixel', default: '14' }
+      only: { description: 'numbers of pieces like reel:0-19,play:0-29', default: 'reel:0-19,play:0-29' }
+permissions:
+  contents: read
+env: { PYTHONWARNINGS: ignore, OPENBLAS_NUM_THREADS: '1' }
+jobs:
+  simulate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs: { jobs: '${{ steps.plan.outputs.jobs }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install numpy ziglang==0.17.1 imageio-ffmpeg
+      - run: mkdir -p build && gh release download data -D build
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: python src/highlight.py build/match.npz x.mp4 --film reel --simonly
+      - run: python src/highlight.py build/match.npz x.mp4 --film play --simonly
+      - id: plan
+        env: { ONLY: '${{ inputs.only }}' }
+        run: |
+          python - <<'E' >> "$GITHUB_OUTPUT"
+          import sys, os, json; sys.path[:0] = ['src']
+          import highlight as H
+          T, o = H.Tape('build/match.npz'), []
+          for w in os.environ['ONLY'].split(','):
+              f, r = w.split(':'); a, b = (r.split('-') * 2)[:2]; S = H.FILMS[f](T); P = H.spans(S)
+              o += [dict(film=f, piece=k, take=S[P[k][0]].name) for k in range(int(a), min(int(b), len(P) - 1) + 1)]
+          print('jobs=' + json.dumps(o))
+          E
+      - uses: actions/upload-artifact@v4
+        with: { name: sim, path: 'build/sim_*.pkl', compression-level: 1, retention-days: 5 }
+  trace:
+    needs: simulate
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix: { include: '${{ fromJSON(needs.simulate.outputs.jobs) }}' }
+    name: ${{ matrix.film }} ${{ matrix.piece }} ${{ matrix.take }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install numpy ziglang==0.17.1 imageio-ffmpeg
+      - run: mkdir -p build && gh release download data -D build
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - uses: actions/download-artifact@v4
+        with: { name: sim, path: build }
+      - run: find build -name 'sim_*.pkl' ! -name "sim_${TAKE}*" -delete
+        env: { TAKE: '${{ matrix.take }}' }
+      - run: python src/highlight.py build/match.npz x.mp4 --nosim --film "$FILM" --piece "$PIECE" --size 3840x2160 --clean 1.4 --workers 2 --spp "$SPP"
+        env: { FILM: '${{ matrix.film }}', PIECE: '${{ matrix.piece }}', SPP: '${{ inputs.spp }}' }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'piece-${{ matrix.film }}-${{ matrix.piece }}', path: 'build/pieces/*.mkv', compression-level: 0, retention-days: 10 }

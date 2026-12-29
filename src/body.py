@@ -7,7 +7,9 @@ from player import (PEL, HPL, HPR, NCK, SHL, SHR, HED, ELL, ELR, WRL, WRR, KNL, 
 
 (B_PEL, B_MID, B_CHE, B_HEAD, B_UAL, B_UAR, B_FAL, B_FAR, B_HAL, B_HAR, B_THL, B_THR, B_SHL, B_SHR, B_FOL, B_FOR, B_NECK,
  B_T1L, B_T1R, B_T2L, B_T2R, B_BL, B_BR, B_EL, B_ER, B_KL, B_KR) = range(27)      # half and full twist of the forearms, front of the feet, elbows and knees
-NB = 27
+(B_U0L, B_U0R, B_UHL, B_UHR, B_H0L, B_H0R, B_HHL, B_HHR, B_GR) = range(27, 36)        # human.py: upper arms and thighs without and with half their twist, the hand on the handle
+NF, NB = 27, 36
+ARM_L, ARM_R = [B_UAL, B_U0L, B_UHL], [B_UAR, B_U0R, B_UHR]
 MIR = np.array([-1., 1, 1])
 
 
@@ -160,7 +162,7 @@ def _pole(a, z, bend):
 
 def frames(X, look=None, rest=False, previous=None, dt=1/60):
     """bone frames (NB,3,3) and origins (NB,3) from the simulated particles"""
-    R, T = np.zeros((NB, 3, 3)), np.zeros((NB, 3))
+    R, T = np.zeros((NF, 3, 3)), np.zeros((NF, 3))
     x = X.astype(float)
     hc = (x[HPL] + x[HPR]) / 2
     spine = nz(x[NCK] - x[PEL])
@@ -185,9 +187,9 @@ def frames(X, look=None, rest=False, previous=None, dt=1/60):
         if a < .3:                        # neck cannot turn further than ~70 deg
             lat = nz(lk - cf * a + 1e-6)
             lk = cf * .3 + lat * .95
-        lk = nz(lk * .62 + cf * .38)
+        lk = nz(lk * .80 + cf * .20)
     up = nz(x[HED] - x[NCK])
-    lk = nz(lk - up * (lk @ up) * .6)
+    lk = nz(lk - up * (lk @ up) * (.6 if look is None else .22))        # the head bows to a low ball, the eyes do the rest
     zz = lk
     xx = nz(cross(up, zz))
     zz2 = nz(zz)
@@ -258,7 +260,7 @@ def rest_particles(pl):
     hy = pl.thigh + pl.shank + pl.ankh - .001
     x[HPL], x[HPR] = (pl.hh, hy, 0), (-pl.hh, hy, 0)
     x[PEL] = (0, hy + .09 * k, -.03)
-    x[NCK] = x[PEL] + (0, .47 * k, .02)
+    x[NCK] = x[PEL] + (0, pl.back, .02)
     for s, SH, EL, WR, KN, AN, TO, HP in ((1, SHL, ELL, WRL, KNL, ANL, TOL, HPL), (-1, SHR, ELR, WRR, KNR, ANR, TOR, HPR)):
         x[SH] = x[NCK] + (s * pl.hs, -.035 * k, 0)
         a = nz(np.array([s * .62, -.78, 0.]))
@@ -297,17 +299,17 @@ def body_prims(pl, x, fem):
         else:
             c(B_PEL, v(s * .055, .00, -.006), v(s * .055, .10, -.004), .108, .108, .05)
             c(B_PEL, v(s * .060, -.05, -.045), v(s * .058, .03, -.040), .085, .080, .04)
-            c(B_MID, v(s * .052, .20, .002), v(s * .053, .42, .004), .090, .088, .05)
-            c(B_CHE, v(s * .062, .52, .000), v(s * .076, .74, -.004), .094, .094, .05)
-            c(B_CHE, v(s * .066, .73, .050), v(s * .100, .78, .040), .064, .055, .04)
-            c(B_CHE, v(s * .088, .56, -.026), v(s * .116, .78, -.028), .054, .052, .04)
+            c(B_MID, v(s * .048, .20, .002), v(s * .050, .42, .004), .086, .084, .05)
+            c(B_CHE, v(s * .062, .52, .000), v(s * .084, .74, -.004), .092, .097, .05)
+            c(B_CHE, v(s * .070, .73, .054), v(s * .108, .78, .042), .066, .058, .04)
+            c(B_CHE, v(s * .088, .56, -.026), v(s * .126, .78, -.028), .054, .058, .04)
             c(B_CHE, v(s * .080, .88, -.014), v(s * .136, .91, -.010), .064, .054, .04)
         c(B_CHE, v(s * .035, 1.03, -.016), v(s * .130, .945, -.012), .046 if not fem else .036, .044 if not fem else .036, .05)
         SH, EL, WR = (x[SHL], x[ELL], x[WRL]) if s > 0 else (x[SHR], x[ELR], x[WRR])
         ua, fa = (B_UAL, B_FAL) if s > 0 else (B_UAR, B_FAR)
         A, Bn = EL - SH, WR - EL
         z = np.array([0, 0, 1.])
-        g = .80 if fem else .90
+        g = .80 if fem else .97
         c(ua, SH + A * .02, SH + A * .28, .060 * g, .054 * g, .035)
         c(ua, SH + A * .30 + z * .010, SH + A * .78 + z * .008, .046 * g, .038 * g, .03)
         c(ua, SH + A * .28 - z * .014, SH + A * .72 - z * .010, .042 * g, .036 * g, .03)
@@ -317,7 +319,7 @@ def body_prims(pl, x, fem):
         HP, KN, AN = (x[HPL], x[KNL], x[ANL]) if s > 0 else (x[HPR], x[KNR], x[ANR])
         th, sh = (B_THL, B_SHL) if s > 0 else (B_THR, B_SHR)
         A, Bn = KN - HP, AN - KN
-        g = .91 if fem else .96
+        g = .91 if fem else 1.02
         c(th, HP + A * .02, HP + A * .45 + z * .006, .092 * g, .080 * g, .04)
         c(th, HP + A * .40 + z * .012, HP + A * .82 + z * .010, .078 * g, .058 * g, .03)
         c(th, HP + A * .35 - z * .018, HP + A * .85 - z * .012, .066 * g, .050 * g, .03)
@@ -450,7 +452,7 @@ def cut(v, t, keep):
     e = np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1)
     e, c = np.unique(e, axis=0, return_counts=True)
     e = e[c == 1]                                   # smooth the cut line so hems are clean
-    for _ in range(14):
+    for it in range(80):                            # there and back again (Taubin): steps of the grid go, the length of the hem stays
         a = np.zeros((len(u), 3))
         n = np.zeros(len(u))
         for i, j in ((0, 1), (1, 0)):
@@ -458,7 +460,8 @@ def cut(v, t, keep):
             np.add.at(n, e[:, i], 1)
         m = n >= 2
         w = v[u].copy()
-        w[m] = w[m] * .4 + a[m] / n[m][:, None] * .6
+        s = .60 if it % 2 == 0 else -.62
+        w[m] = w[m] * (1 - s) + a[m] / n[m][:, None] * s
         v[u] = w
     return u, t
 
@@ -478,13 +481,21 @@ def cluster(v, t, h, *att):
 
 def avatar(pl, fem):
     """sculpting takes a while: keep the result on disk, keyed by the source that made it"""
-    import hashlib, os, pickle
+    import hashlib, os, pickle, skin
     here = os.path.dirname(os.path.abspath(__file__))
-    h = hashlib.md5(b''.join(open(os.path.join(here, n), 'rb').read() for n in ('body.py', 'anatomy.py', 'face.py', 'player.py', 'sweat.py')) + repr((pl.k, pl.hs, pl.hh)).encode())
+    h = hashlib.md5(b''.join(open(os.path.join(here, n), 'rb').read() for n in ('body.py', 'anatomy.py', 'face.py', 'player.py', 'sweat.py', 'human.py', 'skin.py', 'beauty.py', 'groom.py')) + repr((pl.k, pl.hs, pl.hh, [(f, os.path.getsize(f)) for f in sorted(__import__('glob').glob('assets/wrap_*.npz'))])).encode())
     fn = f'build/avatar_{int(fem)}_{h.hexdigest()[:10]}.pkl'
     if os.path.exists(fn):
-        return pickle.load(open(fn, 'rb'))
+        a = pickle.load(open(fn, 'rb'))
+        skin.upload(a)
+        return a
+    old = __import__('glob').glob(f'build/avatar_{int(fem)}_*.pkl')
+    if len(old) == 1 and not os.path.exists('assets'):          # a computer that only draws: it was given the finished player
+        a = pickle.load(open(old[0], 'rb'))
+        skin.upload(a)
+        return a
     a = Avatar(pl, fem)
+    skin.upload(a)
     os.makedirs('build', exist_ok=True)
     tmp = f'{fn}.{os.getpid()}'
     with open(tmp, 'wb') as o:
@@ -506,7 +517,7 @@ def tuck(s, g):
         rim = v[np.unique(u[c == 1])]
         if n == 'shirt' and s.collar is not None:                   # under the collar the shirt has no open edge
             rim = rim[nearest(rim, s.collar[0])[2] > .035]
-        near = s.bw[:, [B_PEL, B_MID, B_CHE, B_UAL, B_UAR] if n == 'shirt' else [B_PEL, B_THL, B_THR]].sum(1) > .55
+        near = (s.bw[:, [B_NECK, B_HEAD]].sum(1) < .12) & (s.bw[:, [B_PEL, B_MID, B_CHE] + ARM_L + ARM_R if n == 'shirt' else [B_PEL, B_THL, B_THR, B_H0L, B_H0R, B_HHL, B_HHR]].sum(1) > .55)
         i = np.where(near & (s.bv[:, 1] > v[:, 1].min() - .01) & (s.bv[:, 1] < v[:, 1].max() + .01))[0]
         d, b = nearest(s.bv[i], v)[2], nearest(s.bv[i], rim)[2]
         a = np.clip((b - d - .008) * .45, 0, .016) * np.clip((.050 - d) / .012, 0, 1)
@@ -521,7 +532,6 @@ class Avatar:
     def __init__(s, pl, fem):
         s.pl, s.fem = pl, fem
         x = s.x0 = rest_particles(pl)
-        s.R0, s.T0 = frames(x, rest=True)
         s.left = not fem                                             # he holds the racket in the left hand: his body is computed in a mirror
         P = s.P = body_prims(pl, x, fem)
         import anatomy as N
@@ -529,54 +539,29 @@ class Avatar:
         f = N.sculpt(pl, x, P, fem)
         from concurrent.futures import ThreadPoolExecutor
         pool = ThreadPoolExecutor(6)                                 # independent parts, sculpted side by side
-        go = {n: pool.submit(*q) for n, q in dict(head=(N.head_mesh, fem), strands=(H.strands, fem), handR=(N.hand_mesh, True, pl.k, fem), handL=(N.hand_mesh, False, pl.k, fem), shoe=(N.shoe_mesh, pl, fem),
-                                                  cap=(N.visor_mesh,) if fem else (H.band_mesh,), hair=(H.hair_base, fem), g=(N.garments, pl, x, P, fem)).items()}
-        lo = (x[WRR][0] - .04, x[ANR][1] - .03, -.24)
-        hi = (x[WRL][0] + .04, x[NCK][1] + .185 * pl.k, .24)
-        v, t = surface_nets(f, lo, hi, .0048)
-        s.bn = grad(f, v)
-        s.bv, s.bt = v, t
-        s.bw = weights(P, v)
-        for j, (e, w, fa) in enumerate(((ELL, WRL, B_FAL), (ELR, WRR, B_FAR))):
-            t = np.clip(((v - x[e]) @ (x[w] - x[e])) / ((x[w] - x[e]) @ (x[w] - x[e])), 0, 1)
-            a = s.bw[:, fa].copy()
-            s.bw[:, fa], s.bw[:, B_T1L + j], s.bw[:, B_T2L + j] = a * np.clip(1 - 2 * t, 0, 1), a * (1 - np.abs(2 * t - 1)), a * np.clip(2 * t - 1, 0, 1)
-        for j, (o, e, w, up_, low, wd) in enumerate(((SHL, ELL, WRL, (B_UAL,), (B_FAL, B_T1L, B_T2L), .062), (SHR, ELR, WRR, (B_UAR,), (B_FAR, B_T1R, B_T2R), .062), (HPL, KNL, ANL, (B_THL,), (B_SHL,), .085), (HPR, KNR, ANR, (B_THR,), (B_SHR,), .085))):
-            q = (v - x[e]) @ nz(nz(x[w] - x[e]) + nz(x[e] - x[o])) / (wd * pl.k)
-            tot = s.bw[:, up_ + low].sum(1)
-            u = np.clip(np.abs(q), 0, 1)
-            half = (1 - u * u * (3 - 2 * u)) * (np.abs(q) < 1)
-            z = s.bw[:, low].sum(1) + 1e-9
-            far = np.clip(np.abs(q) - 1, 0, 1)
-            far = far * far * (3 - 2 * far)                           # beyond the joint this passes into the plain weights without a step
-            for b in low:
-                s.bw[:, b] = s.bw[:, b] * far + (1 - far) * s.bw[:, b] / z * tot * (1 - half) * (q > 0)
-            s.bw[:, up_[0]] = s.bw[:, up_[0]] * far + (1 - far) * tot * (1 - half) * (q <= 0)
-            s.bw[:, B_EL + j] = tot * half
-        up = np.clip((v[:, 1] - x[NCK][1] - .045 * pl.k) / (.095 * pl.k), 0, 1) * (np.abs(v[:, 0]) < .09)      # the top of the neck turns with the head
-        up = (up * up * (3 - 2 * up)).astype(np.float32)
-        s.bw *= 1 - up[:, None]
-        s.bw[:, B_HEAD] += up
-        s.ba = N.body_attr(x, v, pl.k)
-        s.mus = N.muscle_table(x, v, s.bw)
+        go = {n: pool.submit(*q) for n, q in dict(shoe=(N.shoe_mesh, pl, fem), cap=(H.band_mesh,),
+                                                  g=(N.garments, pl, x, P, fem)).items()}
+        import human
+        human.dress(s, f)
+        s.ba = N.body_attr(x, s.bv, pl.k)
+        s.ba[s.nail > .5] = 2.
         s.eye = N.eye_mesh()
         s.toe = None
-        for n in ('head', 'hair', 'strands', 'cap', 'handR', 'handL', 'shoe'):
+        for n in ('cap', 'shoe'):
             setattr(s, n, go[n].result())
-        s.hair_far = None if fem else H.hair_base(False, True)
         g = go['g'].result()
         s.collar = g.pop('collar', None)
         pool.shutdown()
         q = np.clip((s.shoe[3][:, 2] - .088) / .045, 0, 1)
         s.toe = (q * q * (3 - 2 * q)).astype(np.float32)                    # share of every shoe point that belongs to the toes
-        s.face = H.Face(s.head[0], s.head[1], fem)
+        human.hair(s, H, N)
         s.gar = {n: q[:2] for n, q in g.items()}
         s.ga = {n: q[2] for n, q in g.items()}
         s.gw = {n: weights(P, q[0], .03) for n, q in g.items()}
         s.grel = {}
         for n, q in g.items():                                       # how far the true skin stands above the collision bodies: wet cloth settles there
             only = (B_PEL, B_MID, B_CHE, B_UAL, B_UAR) if n == 'shirt' else (B_PEL, B_THL, B_THR)
-            s.grel[n] = np.clip(prim_sdf(P, q[0], only) - f(q[0]), -.012, .014).astype(np.float32)
+            s.grel[n] = np.clip(prim_sdf(P, q[0], only) - f(q[0]), -.012, .016).astype(np.float32)
             if fem:
                 s.grel[n] = np.minimum(s.grel[n], 0) * 0 + .003      # a lined top and skirted shorts keep their own shape
         lo, y = g['shirt'][0][:, 1].min(), g['shorts'][0][:, 1]
@@ -587,28 +572,50 @@ class Avatar:
             from sweat import nearest
             q = np.clip((.045 - nearest(g['shirt'][0], s.collar[0])[2]) / .025, 0, 1)[:, None].astype(np.float32)
             s.gw['shirt'] = s.gw['shirt'] * (1 - q) + s.cw[0] * q
+            i, w, _ = nearest(s.collar[0], g['shirt'][0])
+            e = np.clip((.050 - (s.collar[3][:, 0] - 1)) / .030, 0, 1)
+            s.lie = i, w.astype(np.float32), (e * e * (3 - 2 * e)).astype(np.float32)[:, None]
         s.topo = {}
         s.fine = True
         from sweat import Plan
         s.sweat = Plan(s)
 
+    def fold(s, A, t, shirt, normals=False):
+        """the collar for these bones: the stand goes with the neck, the fold lies on the shirt wherever that has moved to"""
+        v, _, nn, _ = s.collar
+        i, w, e = s.lie
+        r = s.gar['shirt'][0]
+        go = shirt[i] - s.skin(r, np.repeat(s.cw[:1], len(r), 0), A, t)[i]
+        d = (go * w[..., None]).sum(1) * e
+        q = s.skin(v, s.cw, A, t, nn) if normals else (s.skin(v, s.cw, A, t), None)
+        return (q[0] + d).astype(np.float32), q[1]
+
     def far(s):
         """same player without single hairs and cloth tessellation, for shots where he or she is a few dozen pixels tall"""
         import copy
+        import human
         a = copy.copy(s)
-        a.bv, a.bt, a.bn, a.bw, a.ba, a.mus, tk = cluster(s.bv, s.bt, .016, s.bn, s.bw, s.ba, s.mus, s.tuck[:, None])
-        a.tuck = tk[:, 0]
-        a.bn = nz(a.bn)
-        for n, h in dict(head=.008, hair=.010, cap=.009, eye=.004, handL=.009, handR=.009, shoe=.010).items():
-            m = getattr(s, n) if n != 'hair' or s.fem else s.hair_far
+        i, j, a.bt = human.thin(s.bv, s.bt, s.buv, .016, s.bsame, s.bisle)
+        a.bv, a.bn, a.bw, a.ba, a.bB, a.tuck, a.buv, a.src = s.bv[i], s.bn[i], s.bw[i], s.ba[i], s.bB[i], s.tuck[i], s.buv[j], s.src[i]
+        back = np.full(len(s.bv), -1)
+        back[s.bi] = np.arange(len(s.bi))
+        a.bi = np.where(back[i] >= 0)[0]
+        a.bE = s.bE[back[i][a.bi]]
+        a.bsame = np.unique(i, return_index=True, return_inverse=True)[1][np.unique(i, return_inverse=True)[1].ravel()]
+        i, j, t = human.thin(s.head[0], s.head[1], s.head[3], .0065, s.hsame, s.hisle)
+        a.hsame = np.unique(i, return_index=True, return_inverse=True)[1][np.unique(i, return_inverse=True)[1].ravel()]
+        a.head = s.head[0][i], t, s.head[2][i], s.head[3][j]
+        D = np.zeros((len(s.face.D), len(s.head[0]), 3), np.float32)
+        D[:, s.face.i] = s.face.D.reshape(len(D), -1, 3)
+        a.face = human.Mimic(a.head[0], t, D[:, i], a.hsame)
+        for n, h in dict(hair=.010, cap=.009, eye=.004, shoe=.010).items():
+            m = getattr(s, n) if n != 'hair' else s.hair_far
             r = cluster(m[0], m[1], h, m[2], *m[3:], *([s.toe[:, None]] if n == 'shoe' else []))
             if n == 'hair':                                           # coarser meshes: the hair must still cover the head
                 r = (r[0] + nz(r[2]) * .004, *r[1:])
             if n == 'shoe':
                 a.toe, r = r[-1][:, 0], r[:-1]
             setattr(a, n, (r[0], r[1], nz(r[2])) + tuple(r[3:]))
-        import face as H
-        a.face = H.Face(a.head[0], a.head[1], s.fem)
         if not s.fem:
             import cloth
             cloth.Mane(s, 170)                                        # picks the guide strands
@@ -633,7 +640,10 @@ class Avatar:
 
     def bones(s, X, look=None, previous=None, dt=1/60):
         """rest -> posed transforms for every bone"""
-        R, T = frames(X, look, previous=previous, dt=dt)
+        a, b = frames(X, look, previous=previous, dt=dt)
+        R, T = np.zeros((NB, 3, 3)), np.zeros((NB, 3))
+        R[:NF], T[:NF] = a, b
+        s.hang.full(np.asarray(X, float), R, T)
         A = R @ s.R0.transpose(0, 2, 1)
         return A, T - np.einsum('bij,bj->bi', A, s.T0), R, T
 
@@ -650,15 +660,18 @@ class Avatar:
                 p[j] -= m * np.clip(h + .007, 0, .040)[:, None].astype(np.float32)
         return p
 
-    def flex(s, X, acc=None):
-        """rest shape with the muscles swollen as the pose and the load demand"""
-        import anatomy as N
-        d = s.mus @ N.activation(np.asarray(X, float), acc).astype(np.float32)
-        v = s.bv + s.bn * (d - s.tuck)[:, None]
-        fn = lambda q: np.cross(q[s.bt[:, 1]] - q[s.bt[:, 0]], q[s.bt[:, 2]] - q[s.bt[:, 0]])
-        a, b = fn(v), fn(s.bv)
-        dn = nz(np.stack([sum(np.bincount(s.bt[:, c], a[:, e], len(v)) for c in range(3)) for e in range(3)], 1)) - nz(np.stack([sum(np.bincount(s.bt[:, c], b[:, e], len(v)) for c in range(3)) for e in range(3)], 1))
-        return v, nz(s.bn + dn).astype(np.float32)
+    def shape(s, R, mood=None):
+        """rest shape as the flesh lies when the bones stand like R; mood: pull of the face muscles (human.Mimic.pull)"""
+        v = s.bv + (s.bB.reshape(-1, s.bB.shape[-1]) @ (s.flesh.act(R) @ s.flow - s.calm).astype(np.float32)).reshape(-1, 3)
+        if mood is not None and len(s.bi):
+            v[s.bi] += (s.bE.reshape(-1, s.bE.shape[-1]) @ np.asarray(mood, np.float32)).reshape(-1, 3)
+        return v
+
+    def flex(s, R, mood=None):
+        """the same with normals, and tucked in below the clothes"""
+        from human import smooth
+        v = s.shape(R, mood) - s.bn * s.tuck[:, None]
+        return v.astype(np.float32), nz(s.bn + smooth(v, s.bt, s.bsame) - smooth(s.bv, s.bt, s.bsame)).astype(np.float32)
 
     def proxies(s, A, t):
         """posed collision capsules (n,8): a, ra, b, rb"""

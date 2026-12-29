@@ -58,7 +58,7 @@ def fb(x, v, xT, vT, T):
 
 
 class Player:
-    def __init__(s, side, scale=1.0, two_handed=False, half_sh=.178, half_hp=.10, speed=6.3, lefty=False):
+    def __init__(s, side, scale=1.0, two_handed=False, half_sh=.178, half_hp=.10, speed=6.3, lefty=False, legs=0.):
         s.buf = np.zeros(SIZE)
         s.side = side                    # -1: z<0 half, +1: z>0 half
         s.fz = -side                     # net-facing z direction
@@ -68,8 +68,9 @@ class Player:
         s.vmax = speed
         s.lefty = lefty
         s.turn = -1. if lefty else 1.
-        s.leg = .86 * k
-        s.thigh, s.shank, s.uarm, s.farm, s.hand = .435 * k, .425 * k, .29 * k, .255 * k, .085 * k
+        # legs: metres that the legs are longer and the trunk is shorter than those of the average person (Drillis & Contini)
+        s.leg, s.back = (.86 + legs) * k, (.47 - legs) * k
+        s.thigh, s.shank, s.uarm, s.farm, s.hand = (.435 + .5 * legs) * k, (.425 + .5 * legs) * k, .29 * k, .255 * k, .085 * k
         s.hs, s.hh = half_sh * k, half_hp * k
         s.ankh, s.foot = .085 * k, .15 * k
         s.m = np.array([12, 5.5, 5.5, 13, 5, 5, 5.5, 2.0, 2.0, 1.1, 1.1, 5, 5, 2.4, 2.4, .6, .6,
@@ -112,7 +113,7 @@ class Player:
         h = s.leg + s.ankh - .06
         x[PEL] = o + UP * (h + .09 * k) - f * .03
         x[HPL], x[HPR] = o + UP * h - r * s.hh, o + UP * h + r * s.hh
-        x[NCK] = x[PEL] + UP * .47 * k
+        x[NCK] = x[PEL] + UP * s.back
         x[SHL], x[SHR] = x[NCK] - r * s.hs - UP * .035 * k, x[NCK] + r * s.hs - UP * .035 * k
         x[HED] = x[NCK] + UP * .185 * k + f * .035 * k
         for sg, SH, EL, WR, HP, KN, AN, TO in ((-1, SHL, ELL, WRL, HPL, KNL, ANL, TOL), (1, SHR, ELR, WRR, HPR, KNR, ANR, TOR)):
@@ -156,7 +157,7 @@ class Player:
         if serve:
             a = nrm(UP * 1.0 + r * .22 + f * .25)
         else:
-            dy = np.clip((c[1] - (1.02 if side > 0 else .95) * s.k) * 1.1, -.62, .9)
+            dy = np.clip((c[1] - (1.12 if side > 0 else .95) * s.k) * 1.1, -.62, .9)
             a = nrm(r * side + UP * dy + f * (.12 if side > 0 else .2))
         a = nrm(a - n * (a @ n))
         l = cross(n, a)                      # so that a x l = n
@@ -198,7 +199,7 @@ MODES = ('ready', 'prep', 'swing', 'follow', 'win', 'idle', 'serve_wait')
 LAYOUT = [(n, 1) for n in 'fz net_yaw k two vmax leg thigh shank uarm farm hand hs hh ankh foot mt'.split()] + [('m', NP), ('floor', NP), ('L', 23), ('x', (NP, 3)), ('v', (NP, 3)),
           ('lean', 3), ('goal', 3), ('pinv', 6), ('has_pin', 2), ('stance', 2), ('swT', 2)] + [(n, 1) for n in 'psi psid chi chid phase moving goal_t face crouch jump t_mode air modei'.split()] + [
           ('lookv', 3), ('has_look', 1), ('req', 9), ('has_req', 1), ('dob', 9), ('got', 9), ('goth', 3), ('sw', 1), ('sT', 1), ('sside', 1), ('sserve', 1), ('scal', 15),
-          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1)]
+          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1), ('habit', 1), ('has_reach', 1), ('reach', 3)]
 _o = 0
 for _n, _k in LAYOUT:
     if _k == 1:

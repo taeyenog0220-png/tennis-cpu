@@ -169,7 +169,7 @@ def measure(p, rows, fem, add):
         look = [None if q is None else q*B.MIR for q in look]
     if not np.isfinite(x).all():
         raise ValueError('nonfinite body')
-    R, T = np.empty((len(x), B.NB, 3, 3)), np.empty((len(x), B.NB, 3))
+    R, T = np.empty((len(x), B.NF, 3, 3)), np.empty((len(x), B.NF, 3))
     for i, (a, b) in enumerate(zip(x, look)):
         R[i], T[i] = B.frames(a, b, previous=R[i-1] if i else None)
     X = x.transpose(1, 0, 2)

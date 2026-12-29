@@ -3,7 +3,7 @@
 #pragma once
 #include "vec.h"
 namespace e {
-struct Hit { float t, u, v; int prim; int geo; };
+struct Hit { float t, u, v; int prim; int geo; int at; };              // at: place of the triangle in the tree
 struct alignas(32) Node { float b[6][8]; float d[6][8]; int child[8]; int moving, pad[7]; };
 struct alignas(32) Tri8 { float v[9][8]; float d[9][8]; int id[8]; int glass[8]; };              // v0, edge 1, edge 2
 struct alignas(32) Cap8 { float v[7][8]; float d[7][8]; int id[8]; int glass[8]; };              // a, b - a, radius
@@ -185,7 +185,7 @@ struct Bvh {
           ok = _mm256_and_ps(ok, _mm256_cmp_ps(_mm256_andnot_ps(_mm256_set1_ps(-0.f), det), _mm256_set1_ps(1e-14f), _CMP_GE_OQ)); if (ANY) ok = _mm256_andnot_ps(_mm256_load_ps((const float *)P.glass), ok);
           int m = _mm256_movemask_ps(ok); if (!m) continue; if (ANY) return true;
           alignas(32) float tt[8], uu[8], ww[8]; _mm256_store_ps(tt, t); _mm256_store_ps(uu, u); _mm256_store_ps(ww, w);
-          while (m) { int i = __builtin_ctz(m); m &= m - 1; if (tt[i] < h.t) h.t = tt[i], h.u = uu[i], h.v = ww[i], h.prim = P.id[i], hit = true; } tm = _mm256_set1_ps(h.t);
+          while (m) { int i = __builtin_ctz(m); m &= m - 1; if (tt[i] < h.t) h.t = tt[i], h.u = uu[i], h.v = ww[i], h.prim = P.id[i], h.at = k * 8 + i, hit = true; } tm = _mm256_set1_ps(h.t);
         }
         for (int k = l.cap; k < l.cap + l.ncap; k++) {
           const Cap8 &P = cap[k]; __m256 v[7]; if (l.moving) for (int i = 0; i < 6; i++) v[i] = _mm256_fmadd_ps(_mm256_load_ps(P.d[i]), T, _mm256_load_ps(P.v[i])); else for (int i = 0; i < 6; i++) v[i] = _mm256_load_ps(P.v[i]); v[6] = _mm256_load_ps(P.v[6]);

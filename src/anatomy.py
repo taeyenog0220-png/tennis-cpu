@@ -59,16 +59,16 @@ def sculpt(pl, x, P, fem):
     hy, ny = x[HPL][1], x[NCK][1]
     H = ny - hy
     v = lambda X, Y, Z: np.array([X * k, hy + H * Y, Z * k])
-    ga, gl = (.80, .905) if fem else (.93, .95)
-    ba, bl = (.60, .90) if fem else (.95, 1.10)
+    ga, gl = (.80, .905) if fem else (1.08, 1.02)
+    ba, bl = (.60, .90) if fem else (1.12, 1.26)
     Y = np.array([-.30, -.15, 0, .12, .28, .42, .56, .70, .82, .91, .97, 1.03]) * H + hy
     if fem:
         X = np.array([.120, .160, .172, .160, .130, .122, .132, .146, .142, .122, .080, .052]) * k
         Z = np.array([.080, .108, .112, .104, .090, .084, .092, .100, .092, .074, .060, .050]) * k
         zc = np.array([-.012, -.020, -.018, -.008, .002, .004, .002, .000, -.006, -.012, -.012, -.010]) * k
     else:
-        X = np.array([.118, .152, .160, .153, .142, .142, .152, .165, .166, .148, .090, .060]) * k
-        Z = np.array([.085, .106, .108, .100, .094, .095, .102, .109, .104, .084, .068, .056]) * k
+        X = np.array([.118, .152, .158, .149, .136, .137, .154, .174, .178, .158, .092, .062]) * k
+        Z = np.array([.085, .106, .107, .097, .090, .092, .103, .113, .108, .087, .070, .058]) * k
         zc = np.array([-.010, -.016, -.012, -.004, .002, .004, .000, -.004, -.010, -.014, -.014, -.012]) * k
 
     def torso(p):
@@ -281,7 +281,7 @@ def hair_strands(fem):
     if fem:
         m = h > rng.uniform(-.0035, .006, len(h)) ** 1
         q = p[m & (h < .014) & (p[:, 2] > -.03)]
-        p = np.concatenate([p[m][:15000], q[:5000]])
+        p = np.concatenate([p[m][:24000], q[:6000]])
         p = project(f, p, .0008, 3).astype(float)
         a = nz((p - SK_C) / SK_R)
         b = nz((KNOT - SK_C) / SK_R)
@@ -289,7 +289,8 @@ def hair_strands(fem):
         w = np.arccos(np.clip(a @ b, -1, 1))[:, None, None]
         t = np.linspace(0, 1, n)[None, :, None]
         s = (np.sin((1 - t) * w) * a[:, None] + np.sin(t * w) * b) / np.sin(w)
-        lift = 1.030 + .035 * rng.random((len(p), 1, 1)) ** 2 + .030 * t ** 3
+        crown = np.clip((p[:, 1:2, None] - .05) / .06, 0, 1) * np.sin(np.pi * t)
+        lift = 1.030 + .035 * rng.random((len(p), 1, 1)) ** 2 + .030 * t ** 3 + .045 * crown      # combed back loosely, with some height
         lift = np.where(t < .12, 1.010 + .02 * t / .12, lift)
         q = SK_C + s * SK_R * lift
         q += rng.normal(0, .0007, (len(p), 1, 3)) * np.sin(np.pi * t) + .0006 * np.sin(t * 9 + rng.uniform(0, 6, (len(p), 1, 1)))
@@ -300,7 +301,7 @@ def hair_strands(fem):
         for _ in range(3):                                         # comb over the skull, never through it
             Q = Q + np.maximum(low - f(Q), 0)[:, None].astype(F) * grad(f, Q, .001)
         q = Q.reshape(-1, n, 3).astype(float)
-        out.append((q, .00017))
+        out.append((q, .00012))
         # fly-aways and baby hair at the temples
         m = rng.choice(len(p), 240, replace=False)
         g = q[m] + nz(q[m] - SK_C) * (.012 * t ** 2 * rng.random((240, 1, 1))) + rng.normal(0, .004, (240, 1, 3)) * t
@@ -396,7 +397,7 @@ def hair_base(fem):
 
     def g(p):
         h = hairline(p, fem)
-        d = f(p) - .0002 - .0022 * np.clip((h - .002) / .02, 0, 1)
+        d = f(p) - .0002 - (.0022 + .0040 * fem * np.clip((p[:, 1] - .07) / .04, 0, 1)) * np.clip((h - .002) / .02, 0, 1)
         if fem:
             d = np.minimum(d, ellip(p, KNOT + (0, -.002, -.008), (.0135, .0135, .0160)))
         d = smax(d, (.0025 - h) * .8, .002)
@@ -738,7 +739,7 @@ def collar(pl, x, over):
     k = pl.k
     a = np.radians(np.linspace(4, 356, 75))
     c = np.cos(a)
-    pr = np.array([(.000, -.010), (.0005, .006), (.0015, .018), (.0045, .0235), (.0085, .0215), (.0120, .012), (.0165, -.002), (.0205, -.014)])
+    pr = np.array([(.000, -.012), (.0005, .001), (.0012, .010), (.0035, .0145), (.0075, .0130), (.0115, .004), (.0160, -.008), (.0200, -.018)])
     tip = np.clip((c - .55) / .42, 0, 1) ** 2                              # the points reach further down
     V = np.empty((len(a), len(pr), 3))
     for j, (r, y) in enumerate(pr):
@@ -790,18 +791,18 @@ def garments(pl, x, P, fem):
         if not fem:                                                   # cut straight: from the chest down the cloth keeps the girth of the chest, narrowing a little; the waist is only a place where it falls into folds
             q, yc = p.copy(), hy + .70 * (ny - hy)
             q[:, 1] = np.maximum(p[:, 1], yc)
-            d = smin(d, prim_sdf(P, q, (B_CHE,)) + .016 * np.clip((yc - p[:, 1]) / .40, 0, 1), .03)
-        d = smin(d, sleeve(p) - (.004 if fem else .010) * np.clip(along(p) / .5, 0, 1), .045 * k)
+            d = smin(d, prim_sdf(P, q, (B_CHE,)) + .022 * np.clip((yc - p[:, 1]) / .26, 0, 1), .03)
+        d = smin(d, sleeve(p) - (.004 if fem else -.0015 + .0045 * np.clip(along(p) / .5, 0, 1)), .045 * k) if not fem else smin(d, sleeve(p) - .004 * np.clip(along(p) / .5, 0, 1), .045 * k)
         lo = np.clip((ny - .16 - p[:, 1]) / .30, 0, 1)
         hip = np.clip((hy + .17 - p[:, 1]) / .13, 0, 1)
         d = d - (.012 if fem else .006) * hip
-        return d - (.0085 + .004 * lo if fem else .013)
+        return d - (.0085 + .004 * lo if fem else .0085 + .003 * lo)
     v, t = surface_nets(shirt, (-.46, hy - .16, -.26), (.46, ny + .09, .26), h)
     lat, y, z = np.abs(v[:, 0]) / k, v[:, 1], v[:, 2]
     dep = np.interp(z, (-.05, .04), (.012, .072 if fem else .020)) * k
     neck = (lat / (.076 if fem else .066)) ** 2 + ((y - (ny + .035 * k)) / (dep + .012 * k)) ** 2 < 1
     neck |= (lat < .066) & (y > ny + .035 * k)
-    low = hy + (.030 if fem else -.050) * k
+    low = hy + (.030 if fem else -.004) * k
     keep = (y > low) & ~neck & ((along(v) < (.42 if fem else .60)) | (sleeve(v) > prim_sdf(P, v, (B_PEL, B_MID, B_CHE))))
     u, tt = cut(v, t, keep)
     out['shirt'] = (v[u], tt)
@@ -810,14 +811,14 @@ def garments(pl, x, P, fem):
     def shorts(p):
         d = prim_sdf(P, p, legs)
         s = np.clip((hy - .02 - p[:, 1]) / .26, 0, 1)
-        d = d - ((.0105 + .020 * s) if fem else (.0135 + .032 * s))
+        d = d - ((.0105 + .020 * s) if fem else (.0125 + .021 * s))
         return smax(d, .008 - np.abs(p[:, 0]) - 3. * np.maximum(p[:, 1] - (hy - (.122 if fem else .100)), 0), .02)
     v, t = surface_nets(shorts, (-.32, kn - .02, -.27), (.32, hy + .2, .27), h)
     y = v[:, 1]
     if fem:
         keep = (y > kn + .212 * k + .10 * np.clip(np.abs(v[:, 0]) - .09, 0, .1)) & (y < hy + .095 * k)
     else:
-        keep = (y > kn + .085) & (y < hy + .085)
+        keep = (y > kn + .128) & (y < hy + .085)
     u, tt = cut(v, t, keep)
     out['shorts'] = (v[u], tt)
     out = {n: (v.astype(F), t, hem_distance(v, t)) for n, (v, t) in out.items()}

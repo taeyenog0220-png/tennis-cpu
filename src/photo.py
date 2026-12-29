@@ -34,27 +34,29 @@ class Studio:
     def moment(s, hist, net=None, near=(True, True), sweat=None, drops=None, life=None):
         """hist: list of (t, x (2,21,3), ball (7,)) up to the moment of the picture; the clothes are simulated along it"""
         from cloth import Wardrobe
-        t0, x0, b0 = hist[0]
+        eyes = lambda q, p: q[3][p] if len(q) > 3 else q[2][:3]        # what each player looks at; the ball if nobody says
+        t0, x0, b0 = hist[0][:3]
         wd = [Wardrobe(a) for a in s.av]
         s.sweat = sweat
         for p, w in enumerate(wd):
             if sweat:
                 w.soak(sweat[p])
-            w.reset(x0[p], b0[:3])
+            w.reset(x0[p], eyes(hist[0], p))
             for _ in range(25):
-                w.step(x0[p], b0[:3], 1 / 120., 6)
+                w.step(x0[p], eyes(hist[0], p), 1 / 120., 6)
             tl = t0
-            for t, x, b in hist[1:]:
-                w.step(x[p], b[:3], t - tl, max(1, int(np.ceil((t - tl) * 1100))))
+            for q in hist[1:]:
+                t, x = q[:2]
+                w.step(x[p], eyes(q, p), t - tl, max(1, int(np.ceil((t - tl) * 1100))))
                 tl = t
-        s.hist = hist[-1]
+        s.hist = hist[-1][:3]
         t, x, b = s.hist
         o = S.Soup()
         s.net.add(o, *(2 * [np.zeros((97, 9, 3)) if net is None else net]))
         far = [None if n else a.far() for a, n in zip(s.av, near)]
         for p in (0, 1):
             pos, nn, tl = wd[p].get()
-            S.add_player(o, far[p] or s.av[p], p, x[p], x[p], b[:3], b[:3], pos, pos, nn, None if tl is None else (tl, tl), life=None if life is None else life[p], **({'sweat': sweat[p]} if sweat else {}))
+            S.add_player(o, far[p] or s.av[p], p, x[p], x[p], eyes(hist[-1], p), eyes(hist[-1], p), pos, pos, nn, None if tl is None else (tl, tl), life=None if life is None else life[p], **({'sweat': sweat[p]} if sweat else {}))
         o.caps([b[:3]], [b[:3]], B.R, 'ball')
         if drops is not None and len(drops[1]):
             o.caps(drops[0], drops[0], drops[1], 'water')
@@ -78,7 +80,7 @@ class Studio:
 
 
 def history(T, t, span=.7):
-    return [(q, np.stack([T.pose(q, p) for p in (0, 1)]).astype(float), np.concatenate(T.ball(q))) for q in np.arange(t - span, t + 1e-6, 1 / 240)]
+    return [(q, np.stack([T.pose(q, p) for p in (0, 1)]).astype(float), np.concatenate(T.ball(q)), np.stack([T.look(q, p) for p in (0, 1)])) for q in np.arange(t - span, t + 1e-6, 1 / 240)]
 
 
 def view(x, who, name, turn=0.):

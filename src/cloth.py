@@ -7,7 +7,7 @@ import ctypes as C
 import engine
 from engine import F
 from player import NCK
-from body import B_PEL, B_MID, B_THL, B_THR, B_NECK, B_CHE, B_FAL, B_FAR, B_HEAD, B_UAL, B_UAR, MIR, nz
+from body import B_PEL, B_MID, B_THL, B_THR, B_NECK, B_CHE, B_FAL, B_FAR, B_HEAD, B_UAL, B_UAR, ARM_L, ARM_R, MIR, nz
 
 
 class Garment:
@@ -63,7 +63,7 @@ class Garment:
         return x, n
 
 
-THICK = {'shirt': .0105, 'shorts': .0075}
+THICK = {'shirt': .0085, 'shorts': .0075}
 
 
 def cloth_mesh(av, h=.021):
@@ -84,6 +84,9 @@ def cloth_mesh(av, h=.021):
         else:
             a.sweat_index[n] = np.arange(len(x))
         a.gar[n], a.grel[n] = (x, y), g[:, 0]
+        if n == 'shirt' and av.collar is not None:                # which points of this mesh carry the collar
+            from sweat import nearest
+            a.lie = *nearest(av.collar[0], x)[:2], av.lie[2]
     return a
 
 
@@ -141,7 +144,8 @@ class Wardrobe:
         for n, (v, t) in av.gar.items():
             y = v[:, 1]
             if n == 'shirt':
-                pin = np.where(y > ny - .05 * k, .10, 0.)
+                low = np.clip((ny - .12 * k - y) / .30, 0, 1)       # a fine knit cut to the body: it lies on chest and flanks and lets their shape be seen, only the hem is free
+                pin = np.where(y > ny - .05 * k, .10, .013 - .0105 * low)
                 if av.fem:
                     low = np.clip((ny - .12 * k - y) / .25, 0, 1)   # close fit: elastic pull towards the body, weaker at the hem
                     pin = np.where(y > ny - .12 * k, .12, .016 - .010 * low)
@@ -160,7 +164,7 @@ class Wardrobe:
             u, c = np.unique(e, axis=0, return_counts=True)
             rim = v[np.unique(u[c == 1])]
             d = np.sqrt(((v[:, None] - rim[None]) ** 2).sum(-1).min(1))
-            s.rel[n] = (av.grel[n] + .0100 * np.clip(1 - d / .075, 0, 1) ** .7).astype(F)
+            s.rel[n] = (av.grel[n] + (.0100 if av.fem or n != 'shirt' else .0045) * np.clip(1 - d / .075, 0, 1) ** .7).astype(F)
         sewn = 0.
         if not av.fem:                                            # around the neck the shirt is sewn to its collar
             from sweat import nearest
@@ -251,8 +255,9 @@ class Tail:
     def __init__(s, k, m=170, n=15, seg=.0215):
         r = np.random.default_rng(3)
         a, q = r.uniform(0, 2 * np.pi, m), .013 * np.sqrt(r.random(m))
-        s.root = np.stack([q * np.cos(a), .062 + q * np.sin(a), np.full(m, -.128)], 1) * k
-        s.dir = nz(np.stack([q * np.cos(a) * 10, .25 + q * np.sin(a) * 10, np.full(m, -1.)], 1))
+        from groom import TIE
+        s.root = np.stack([q * np.cos(a), TIE[1] + q * np.sin(a), np.full(m, TIE[2] + .002)], 1) * k
+        s.dir = nz(np.stack([q * np.cos(a) * 10, -.42 + q * np.sin(a) * 10, np.full(m, -1.)], 1))
         s.m, s.n = m, n
         s.seg = seg * r.uniform(.78, 1.05, m)[:, None]
         s.off = np.stack([np.cos(a), np.sin(a)], 1) * r.random((m, 1))
@@ -394,7 +399,7 @@ def layers(av, c0, c1, n0, p, p1, nn):
         c0['shorts'], c1['shorts'] = a, b
         hid['shorts'] = no
     p, p1, hid['skin'] = p.copy(), p1.copy(), np.zeros(len(p), bool)
-    arm = av.bw[:, [B_UAL, B_UAR]]
+    arm = np.stack([av.bw[:, ARM_L].sum(1), av.bw[:, ARM_R].sum(1)], 1)
 
 
     def cover(j, g, **k):
@@ -405,9 +410,12 @@ def layers(av, c0, c1, n0, p, p1, nn):
             q, q1, no = p[j] + (q - p[j]) * own[:, None], p1[j] + (q1 - p1[j]) * own[:, None], no & (own > .99)
         return q, q1, no
     for g, (j, _, _) in av.cov.items():
-        p[j], p1[j], hid['skin'][j] = cover(j, g)
+        if g == 'shorts':                                         # the leg just below the hem: when the thigh is lifted the cloth hangs over it
+            y = av.gar[g][0][:, 1].min()
+            j = np.union1d(j, np.where((av.bv[:, 1] < y + .06) & (av.bv[:, 1] > y - .10) & (av.bw[:, [B_THL, B_THR]].sum(1) > .3))[0])
+        p[j], p1[j], hid['skin'][j] = cover(j, g, deep=.085) if g == 'shorts' else cover(j, g)      # a bent thigh pushes far into the wide leg of the shorts
     hid['skin'] &= ~((np.abs(av.bv[:, 0]) < .10) & (av.bv[:, 1] > av.x0[NCK, 1] - .13))      # the open collar lets one look in
-    j = np.where(av.bw[:, [B_CHE, B_UAL, B_UAR]].sum(1) > .5)[0]        # armpits: near the edge of the sleeve, but below cloth when the arm is up
+    j = np.where(av.bw[:, [B_CHE] + ARM_L + ARM_R].sum(1) > .5)[0]        # armpits: near the edge of the sleeve, but below cloth when the arm is up
     j = j[~np.isin(j, av.cov['shirt'][0])]
     p[j], p1[j], _ = cover(j, 'shirt', face=.25)
     return c0, c1, n0, p, p1, hid

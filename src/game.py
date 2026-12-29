@@ -24,7 +24,7 @@ import numpy as np
 from world import W as world
 
 F = np.float32
-NS = 2 * 21 * 3 + 7 + 8 + 24 + 97 * 9 * 3        # poses, ball + spin, (score, t, server, message, winner, points), breath and faces, net displacement
+NS = 2 * 21 * 3 + 7 + 8 + 24 + 97 * 9 * 3 + 6        # poses, ball + spin, (score, t, server, message, winner, points), breath and faces, net displacement
 W, H = 1280, 720                                 # units of everything written on the picture
 SIZES = (720, 1080, 1440)
 LENGTHS = ((5, 0, 'FIRST TO 5 POINTS'), (0, 1, 'ONE GAME'), (0, 2, 'FIRST TO 2 GAMES'), (0, 4, 'FIRST TO 4 GAMES'), (0, 6, 'FIRST TO 6 GAMES'))
@@ -89,7 +89,8 @@ def simulate(st, seq, inp, quit_, seed, target, two, path, speed=1., tmax=1e9, h
             why = 1
         out[133:141] = m.score[0], m.score[1], m.t, m.server, why, getattr(m, 'winner', 0), *(m.pts if games else (-1, -1))
         out[141:165] = np.concatenate([q.out for q in m.life])
-        out[165:] = (m.net.x - m.net.rest).ravel()
+        out[165:2784] = (m.net.x - m.net.rest).ravel()
+        out[2784:2790] = np.concatenate([p.look if p.look is not None else m.bp for p in m.P])
         seq.value += 1
         lag = (time.perf_counter() - t0) * speed - m.t
         if lag < 0:
@@ -112,9 +113,9 @@ class View:
         s.ball = None
         s.t = np.zeros(2)                               # seconds spent waiting for the pose, reading input
 
-    def pose(s, x, b, net, t, at, tag=None, life=None):
+    def pose(s, x, b, net, t, at, tag=None, life=None, look=None):
         x, b, net = np.array(x, float), np.array(b, float), np.array(net, float).reshape(97, 9, 3)
-        s.busy.append((s.th.submit(s.g.pose, x, b[:3], t, life), b, net, at, tag))
+        s.busy.append((s.th.submit(s.g.pose, x, b[:3] if look is None else np.array(look, float).reshape(2, 3), t, life), b, net, at, tag))
 
     def draw(s, meanwhile=None):
         f, b, net, at, tag = s.busy.popleft()
@@ -412,8 +413,8 @@ class Game:
                 world.load(v)
             b[:] += (bb[:3] - b) * .05                             # the camera operator follows the ball lazily
             if not s.hist or a[135] > s.hist[-1][0]:
-                s.hist.append((float(a[135]), x.astype(float), bb.astype(float), a[165:].copy(), life))
-            s.v.pose(x, bb, a[165:], float(a[135]), np.array([b[0] * .30, 0, -2.6]), a[133:141], life)
+                s.hist.append((float(a[135]), x.astype(float), bb.astype(float), a[165:2784].copy(), life, a[2784:2790].reshape(2, 3).astype(float)))
+            s.v.pose(x, bb, a[165:2784], float(a[135]), np.array([b[0] * .30, 0, -2.6]), a[133:141], life, a[2784:2790])
 
         def present(img, sc):
             tennis = sc[6] >= 0
@@ -536,7 +537,7 @@ class Game:
         def ready():
             if not hasattr(s, 'studio'):
                 s.studio = Studio(W, H)
-            h = [q[:3] for q in s.hist]
+            h = [(*q[:3], q[5]) for q in s.hist]
             s.studio.moment(h, s.hist[-1][3].reshape(97, 9, 3), sweat=s.v.g.sweat, life=s.hist[-1][4])
         img = s.last
         wait(ready, 'SETTING UP THE CAMERA', img)

@@ -11,7 +11,6 @@ import engine
 import scene as S
 from anatomy import EYE as EYE_C
 from body import cross, B_FOL, B_FOR, B_BL, B_FAL, B_HAL, B_HEAD, MIR, NB, nz, racket_frame, tube
-from anatomy import activation, wrist
 from cloth import Mane, Tail, Wardrobe, cloth_mesh
 from sweat import FULL, HOLD, Sweat
 from still import make_players
@@ -83,7 +82,7 @@ class Rig:
         AB, k, o = 'AB'[p], av.pl.k, p * NBX
         i = np.argsort(-av.bw, 1)[:, :4]
         w = np.take_along_axis(av.bw, i, 1)
-        s.at['skin', p] = s.add(av.bv - av.bn * av.tuck[:, None], av.bn, av.bt, 'skin' + AB, av.bv, av.ba, i + o, w / w.sum(1, keepdims=True))
+        s.at['skin', p] = s.add(av.bv - av.bn * av.tuck[:, None], av.bn, av.bt, 'skin' + AB, av.buv, av.ba, i + o, w / w.sum(1, keepdims=True))
         v, t, n, r = av.head[:4]
         s.nf[p] = len(s.v)
         s.at['face', p] = s.add(v * k, n, t, 'face' + AB, r, None, bone=o + HEAD)
@@ -101,9 +100,6 @@ class Rig:
             f = np.array([m, 1, 1], F)
             w = av.toe
             s.add(v * f, n * f, t if m > 0 else t[:, ::-1], 'shoe' + AB, rest, code, np.tile([o + b, o + b - FOL + TOEL, 0, 0], (len(v), 1)), np.stack([1 - w, w, 0 * w, 0 * w], 1))
-        w = wrist(av.handL[0])
-        s.add(av.handL[0], av.handL[2], av.handL[1], 'skin' + AB, av.handL[0] + [0, 2, 0], av.handL[3], np.tile([o + HAL, o + FAL, 0, 0], (len(w), 1)), np.stack([1 - w, w, 0 * w, 0 * w], 1))
-        s.add(av.handR[0], av.handR[2], av.handR[1], 'skin' + AB, av.handR[0] + [0, 2, 0], av.handR[3], bone=o + RK)
         for v, n, t, part in S.racket_mesh(False)[0]:
             s.add(v, n, t, 'gum' if part == 'gum' else ('frameA', 'frameB')[p] if part == 'frame' else ('grip', 'gripB')[p], v, bone=o + RK)
         e = np.array([[q[0], q[1]] for q in S.RKS]).reshape(-1, 3)
@@ -114,10 +110,6 @@ class Rig:
     def loose(s, av, p):
         """wrists, wrist bands, garments, pony tail: positions are given every picture"""
         AB, z = 'AB'[p], lambda n: np.zeros((n, 3), F)
-        t = tube(np.linspace([0, 0, 0], [0, .1, 0], 13), .02, 16)[2]
-        for _ in (0,):
-            m = 13 * 16
-            s.add(z(m) + [0, p, .01] + np.random.default_rng(1).random((m, 3)) * .01, z(m), t, 'skin' + AB, z(m) + [.3, 1.5, 0] + np.stack([np.arange(m) % 16 * .009, np.arange(m) // 16 * .009, np.zeros(m)], 1))
         t = tube(np.linspace([0, 0, 0], [0, .1, 0], 11), .02, 16)[2]
         for _ in range(2 if p == 0 else 1):
             m = 11 * 16
@@ -206,6 +198,7 @@ class Stage:
         s.seen = time.perf_counter()
         s.wait = 0
         s.q, s.ms, s.frame_ms = 4, np.zeros(8, F), 20.
+        s.mood = [None, None]
         s.rest, s.head, s.turn = [None, None], [None, None], 0
         s.rest_pose()
 
@@ -310,10 +303,10 @@ class Stage:
         s.cut = False
         dt = 0 if s.t is None else t - s.t
         for p in (0, 1):
-            av, wd, X, lk = s.av[p], s.wd[p], np.asarray(x[p], float), look
+            av, wd, X, lk = s.av[p], s.wd[p], np.asarray(x[p], float), look[p] if np.ndim(look) == 2 else look
             r0 = len(raw)
             if av.left:
-                X, lk = X * MIR, look * MIR
+                X, lk = X * MIR, lk * MIR
             jump = s.t is not None and (np.abs(np.asarray(x[p]) - s.X[p]).max() > 1.2 or np.linalg.norm(np.asarray(x[p])[0] - s.X[p][0]) > max(.12, 11 * dt))
             prev = getattr(wd, 'axes', None) if s.t is not None and 0 <= dt < .5 and not jump else None
             A, tr, R, T = av.bones(X, lk, prev, dt)
@@ -332,24 +325,18 @@ class Stage:
             xx = nz(cross([0, 1., 0], g))
             E = np.stack([xx, cross(g, xx), g], -1)
             for b, sg in ((EL, 1), (ER, -1)):
-                M[o + b, :, :3], M[o + b, :, 3] = k * H @ E, k * H @ (EYE_C * [sg, 1, 1]) + c0
-            for w, e, h in ((10, 8, r @ np.array([-.031, -.006, -.006]) + q),):
-                d = nz(X[w] - X[e])
-                a, b = X[w] - d * .035, X[w] + d * .012
-                c = a * (1 - U13) ** 3 + 3 * (a * .55 + b * .45) * U13 * (1 - U13) ** 2 + 3 * b * U13 * U13 * (1 - U13) + h * U13 ** 3
-                rr = np.interp(U13[:, 0], (0, .3, .55, .8, 1), (.0215, .0225, .0235, .0225, .0190)) * (1.03 if p == 0 else .84)
-                v, n = sweep(c, rr, rr)
-                raw.append(v), rn.append(n)
+                M[o + b, :, :3], M[o + b, :, 3] = k * H @ E, k * H @ (av.eyec * [sg, 1, 1]) + c0
             for w, e in (((9, 7), (10, 8)) if p == 0 else ((10, 8),)):
                 a, b = X[w] + (X[e] - X[w]) * .05, X[w] + (X[e] - X[w]) * (.32 if p == 0 else .27)
                 rr = (.0300 + .0055 * np.sin(np.pi * np.clip(UB[:, 0] * .86 + .07, 0, 1)) ** .5 + .0030 * UB[:, 0]) * (1 if p == 0 else .88)
                 v, n = sweep(a + (b - a) * UB, rr, rr * .90)
                 raw.append(v), rn.append(n)
             if s.head[p] is None or (s.wait + p) % (2 if s.q > 1 else 4) == 1:            # faces every other picture
+                s.mood[p] = av.face.pull(life[p] if life is not None else CALM, g[:2])
                 s.head[p] = (av.face.move(av.head[0][av.face.i], life[p] if life is not None else CALM, g[:2]) * k).astype(F)
             s.cut |= jump
             if s.t is None or not 0 <= dt < .5 or jump:
-                wd.reset(np.asarray(x[p], float), look)
+                wd.reset(np.asarray(x[p], float), look[p] if np.ndim(look) == 2 else look)
                 for _ in range(40):
                     wd.step(X, lk, 1 / 240, 1, bones=(A, tr, R, T))
             elif dt > 0:
@@ -360,9 +347,9 @@ class Stage:
             for nm in av.gar:
                 raw.append(cx[nm]), rn.append(cn[nm])
             if av.collar is not None:
-                v, n = av.skin(av.collar[0], av.cw, A, tr, av.collar[2])
+                v, n = av.fold(A, tr, cx['shirt'], True)
                 raw.append(v), rn.append(n)
-            v = av.bv + av.bn * (av.mus @ activation(X).astype(F) - av.tuck)[:, None]
+            v = av.shape(R, s.mood[p]) - av.bn * av.tuck[:, None]
             s.rest[p] = v.astype(F)
             if not av.fem:
                 s.hair = av.sway(tail)[0] * k
@@ -374,7 +361,7 @@ class Stage:
                     raw[q], rn[q] = raw[q] * MIR, rn[q] * MIR
         if s.t is None or t - s.wetted > .25 or t < s.wetted:          # one player's sweat every quarter of a second
             q = s.turn = 1 - s.turn
-            s.sweat[q].step(.5, x[q], look)
+            s.sweat[q].step(.5, x[q], look[q] if np.ndim(look) == 2 else look)
             s.wetted = t
             s.wd[q].soak(s.sweat[q])
         s.X, s.t = np.array(x, float), t

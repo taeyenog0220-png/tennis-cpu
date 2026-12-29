@@ -60,7 +60,7 @@ float3 path(const Scene &S, float3 o, float3 d, float time, Rng *r, float4 *fa, 
     if (s.type == T_BALL) {                             // rotate the hit normal into the ball frame
       float3 n = s.n; float3 q = dot(s.r, s.r) > .5f ? normalize(s.r) : F3(dot(S.BR[0].xyz, n), dot(S.BR[1].xyz, n), dot(S.BR[2].xyz, n)); ball(q, &s, t); s.n = normalize(s.n);
     }
-    if (b == 0) { *fa = F4(s.type == T_GLASS ? F3(1) : (s.metal > .5f ? F3(.6f) : s.col), s.type == T_GLASS || glass ? 1 : 0); *fn = F4(s.type == T_GLASS || glass ? F3(0) : s.type == T_GROUND ? mix(s.n, s.cn, s.coat) : s.n, t); }      // w: share of the paths that meet water drops first; what is seen in a drop has nothing to do with the drop's own shape
+    if (b == 0) { *fa = F4(s.type == T_GLASS ? F3(1) : (s.metal > .5f ? F3(.6f) : s.col), s.type == T_GLASS || glass ? 1 : s.type == T_HAIR ? -1 : 0); *fn = F4(s.type == T_GLASS || glass ? F3(0) : s.type == T_GROUND ? mix(s.n, s.cn, s.coat) : s.n, t); }      // w: share of the paths that meet water drops first; what is seen in a drop has nothing to do with the drop's own shape
     if (s.em.x + s.em.y + s.em.z > 0) { if (spec || b < 1 || bpdf > 15.f) L += T * (glass ? min(s.em, F3(.6f)) : s.em); if (s.type == T_EMIT) break; }
     if (s.type == T_GLASS) {
       bool in = dot(s.n, d) > 0; float3 n = in ? -s.n : s.n; float eta = in ? s.f0 : 1 / s.f0, c = -dot(d, n), k = 1 - eta * eta * (1 - c * c);
@@ -77,7 +77,7 @@ float3 path(const Scene &S, float3 o, float3 d, float time, Rng *r, float4 *fa, 
         float w = lp * lp / (lp * lp + bp * bp); float3 c = T * f * LE * (w / lp * exp(-C->fog.w * air(lt))); if (b > 0) c = min(c, F3(4.f));
         float m = max(c.x, max(c.y, c.z)), keep = 1;                                                   // spend shadow rays where they matter
         if (b > 0 && m < .02f) { keep = max(m / .02f, .1f); if (raw(r) > keep) keep = 0; }
-        if (keep > 0) L += c / keep * shadow(S, dot(s.ng, ld) > 0 ? po : s.p - s.ng * eps, ld, lt - .02f, time);
+        if (keep > 0) L += c / keep * shadow(S, dot(s.ng, ld) > 0 ? s.sp + s.ng * (s.type == T_SKIN ? max(eps, .0030f + .0060f * (1 - dot(s.ng, ld)) * (1 - dot(s.ng, ld))) : eps) : s.p - s.ng * eps, ld, lt - .02f, time);
       }
     }
     if (b == maxb - 1) break;
@@ -100,7 +100,7 @@ inline void camera(const Cam *C, float2 px, float time, Rng *r, float3 *o, float
 }
 inline float filt(float u) { return u < .5f ? sqrt(2 * u) - 1 : 1 - sqrt(max(2 - 2 * u, 0.f)); }   // tent
 
-struct Img { std::vector<float> fall; int snow = 0; const Scene *S = nullptr; int w, h; std::vector<float4> acc, sq, alb, nrm; std::vector<float> b[16]; std::vector<float4> fin, pyr[8]; };
+struct Img { std::vector<float> fall; int snow = 0; const Scene *S = nullptr; int w, h; std::vector<float4> acc, sq, alb, nrm; std::vector<float> b[17]; std::vector<float4> fin, pyr[8]; };
 
 // samples [k0, k1) of one tile
 void tile(const Scene &S, Img &I, int x0, int y0, int B, int k0, int kn, int maxb, const uint8_t *edge = nullptr) {
@@ -125,7 +125,7 @@ void render(const Scene &S, Img &I, int spp, int maxb) {
   // Where two things meet inside a pixel it has no neighbours of its kind to share light with: the denoiser cannot help it, so it gets three times the paths
   std::vector<uint8_t> edge(w * h); std::vector<int> cost(nx * ny);
   par(h, [&](int y) { for (int x = 0; x < w; x++) { const int i = y * w + x; const float q = 1.f / base; float4 a = I.alb[i] * q, n = I.nrm[i] * q; float m = 1 - (dot(n.xyz, n.xyz) > .0001f ? length(n.xyz) : 1.f); bool e = m > .06f;
-    for (int k = 0; k < 4 && !e; k++) { const int j = std::clamp(y + (k == 0) - (k == 1), 0, h - 1) * w + std::clamp(x + (k == 2) - (k == 3), 0, w - 1); float3 da = I.alb[j].xyz * q - a.xyz; const float z = I.nrm[j].w * q; e = dot(da, da) > .006f || fabs(z - n.w) > .06f * min(z, n.w); } edge[i] = a.w > 0 ? 6 : e ? 3 : 1; } });      // drops: every path takes another way through the water
+    for (int k = 0; k < 4 && !e; k++) { const int j = std::clamp(y + (k == 0) - (k == 1), 0, h - 1) * w + std::clamp(x + (k == 2) - (k == 3), 0, w - 1); float3 da = I.alb[j].xyz * q - a.xyz; const float z = I.nrm[j].w * q; e = dot(da, da) > .006f || fabs(z - n.w) > .06f * min(z, n.w); } edge[i] = a.w > 0 ? 6 : a.w < -.2f ? 5 : e ? 3 : 1; } });      // drops: every path takes another way through the water
   par(nx * ny, [&](int j) { int c = 0; for (int y = j / nx * B; y < std::min((j / nx + 1) * B, h); y++) for (int x = j % nx * B; x < std::min((j % nx + 1) * B, w); x++) c += edge[y * w + x]; cost[j] = c; });
   std::vector<float> e(nx * ny), g(nx * ny);
   par(nx * ny, [&](int j) {
@@ -167,8 +167,8 @@ void nlm(Img &I, const float *const *c, float *const *o, int R, float k, int ste
     for (int dy = -R * step; dy <= R * step; dy += step) for (int dx = -R * step; dx <= R * step; dx += step) {
       if (!dx && !dy) continue; int xa = max(0, -dx), xb = min(w, w - dx);
       for (int y = -1; y <= n; y++) {                              // squared difference minus what the noise explains
-        int Y = std::clamp(y0 + y, 0, h - 1), Z = std::clamp(Y + dy, 0, h - 1); const float *l0 = &lum[Y * w], *l1 = &lum[Z * w] + dx, *v0 = c[3] + Y * w, *v1 = c[3] + Z * w + dx, *z = &I.b[10][Y * w]; float *e = &E[(y + 1) * W + P];
-        for (int x = xa; x < xb; x++) { float q = l0[x] - l1[x], kk = z[x] > 45 ? k * 1.8f : k; e[x] = (q * q - (v0[x] + min(v0[x], v1[x]))) / (1e-5f + kk * kk * (v0[x] + v1[x])); } e[xa - 1] = e[xa]; e[xb] = e[xb - 1];
+        int Y = std::clamp(y0 + y, 0, h - 1), Z = std::clamp(Y + dy, 0, h - 1); const float *l0 = &lum[Y * w], *l1 = &lum[Z * w] + dx, *v0 = c[3] + Y * w, *v1 = c[3] + Z * w + dx, *z = &I.b[16][Y * w]; float *e = &E[(y + 1) * W + P];
+        for (int x = xa; x < xb; x++) { float q = l0[x] - l1[x], kk = k * z[x]; e[x] = (q * q - (v0[x] + min(v0[x], v1[x]))) / (1e-5f + kk * kk * (v0[x] + v1[x])); } e[xa - 1] = e[xa]; e[xb] = e[xb - 1];
       }
       for (int y = 0; y < n; y++) {
         int Y = y0 + y, Z = Y + dy; if (Z < 0 || Z >= h) continue; const float *e0 = &E[y * W + P], *e1 = e0 + W, *e2 = e1 + W; const int a = Y * w, b = Z * w + dx; int j = y * w; const float *A0 = &I.b[4][0], *A1 = &I.b[5][0], *A2 = &I.b[6][0], *N0 = &I.b[7][0], *N1 = &I.b[8][0], *N2 = &I.b[9][0], *D = &I.b[10][0];
@@ -231,17 +231,37 @@ void streaks(Img &I) {
 void resolve(Img &I, float k, bool denoise, float keep) {
   const int w = I.w, h = I.h, n = w * h; for (auto &b : I.b) b.resize(n); I.fin.resize(n); if (denoise) despeck(I);
   // How many paths of a pixel meet a drop is partly luck. Taken as it is, that luck would make neighbours look like different things and keep the filter away: near drops the guides are averaged first
-  std::vector<float4> ga(I.alb), gn(I.nrm); if (denoise) par(h, [&](int y) { for (int x = 0; x < w; x++) { const int i = y * w + x; if (I.alb[i].w <= 0) continue; float4 a = F4(0), m = F4(0); float s = 0;
+  // The same holds out of focus: which leaf or which piece of sky a path meets there is luck too
+  std::vector<float4> ga(I.alb), gn(I.nrm); if (denoise && I.S) { const View V = view(I.S->C, .5f); const float px = V.lens * h / (2 * V.ty); par(h, [&](int y) { for (int i = y * w; i < (y + 1) * w; i++) if (px * fabs(1 / max(I.nrm[i].w / I.acc[i].w, .05f) - 1 / V.fd) > 1.5f) I.alb[i].w = max(I.alb[i].w, 1e-3f); }); }
+  if (denoise) par(h, [&](int y) { for (int x = 0; x < w; x++) { const int i = y * w + x; if (I.alb[i].w <= 0) continue; float4 a = F4(0), m = F4(0); float s = 0;
     for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) { const int j = std::clamp(y + dy, 0, h - 1) * w + std::clamp(x + dx, 0, w - 1); if (I.alb[j].w <= 0) continue; const float k = exp(-.2f * (dx * dx + dy * dy)) / I.acc[j].w; a += I.alb[j] * k; m += I.nrm[j] * k; s += k * I.acc[j].w; } ga[i] = a * (I.acc[i].w / s); gn[i] = m * (I.acc[i].w / s); } });
   par(h, [&](int y) { for (int i = y * w; i < (y + 1) * w; i++) {
     float q = 1 / I.acc[i].w; float3 A = ga[i].xyz * q + .045f, col = I.acc[i].xyz * q; float l = dot(col, F3(.3f, .6f, .1f)), v = max(I.sq[i].x * q - l * l, 0.f) * q, la = 1 / (.3f / A.x + .6f / A.y + .1f / A.z); float4 N = gn[i] * q;
     for (int c = 0; c < 3; c++) I.b[c][i] = col[c] / A[c], I.b[4 + c][i] = A[c], I.b[7 + c][i] = N[c]; I.b[3][i] = v / (la * la); I.b[10][i] = N.w; I.b[11][i] = 1 / ((.0008f + .02f * dot(A, A)) * (ga[i].w > 0 && denoise ? 8.f : 1.f)); } });
+  par(h, [&](int y) { for (int i = y * w; i < (y + 1) * w; i++) I.b[16][i] = I.b[10][i] > 45 ? 1.8f : 1 - .72f * clamp(-1.5f * I.alb[i].w / I.acc[i].w, 0.f, 1.f); });      // every hair is a line of its own: hardly anything is shared there
   float *a[4] = {I.b[0].data(), I.b[1].data(), I.b[2].data(), I.b[3].data()}, *t[4] = {I.b[12].data(), I.b[13].data(), I.b[14].data(), I.b[3].data()}; float *var = I.b[15].data();
   if (denoise) {
-    static std::vector<float> v2; v2.resize(n); int st[3] = {1, 2, 5}, R[3] = {4, 3, 3}; float ks[3] = {1, .8f, .6f};
-    for (int p = 0; p < 3; p++) { varblur(I, I.b[3].data(), var); const float *in[4] = {a[0], a[1], a[2], var}; float *o[4] = {t[0], t[1], t[2], v2.data()}; nlm(I, in, o, R[p], k * ks[p], st[p]); std::swap(I.b[3], v2); for (int c = 0; c < 3; c++) std::swap(a[c], t[c]); }
+    static std::vector<float> v2; v2.resize(n); const bool big = h > 1500; int st[4] = {1, 2, 5, 11}, R[4] = {big ? 3 : 4, 3, 3, 3}; float ks[4] = {1, .8f, .6f, .5f};      // four times the pixels: what one grain of noise covers must be looked at over the same part of the picture
+    for (int p = 0; p < (big ? 4 : 3); p++) { varblur(I, I.b[3].data(), var); const float *in[4] = {a[0], a[1], a[2], var}; float *o[4] = {t[0], t[1], t[2], v2.data()}; nlm(I, in, o, R[p], k * ks[p], st[p]); std::swap(I.b[3], v2); for (int c = 0; c < 3; c++) std::swap(a[c], t[c]); }
   }
   par(h, [&](int y) { for (int i = y * w; i < (y + 1) * w; i++) { float3 r = I.acc[i].xyz / I.acc[i].w, c = F3(a[0][i], a[1][i], a[2][i]) * F3(I.b[4][i], I.b[5][i], I.b[6][i]); I.fin[i] = F4(mix(c, r, denoise ? keep : 1.f), 1); } }); streaks(I);
+}
+// Neighbouring pictures of one take show the same walls, ground and sky again, traced with other paths. Each is carried over to where the camera of this picture sees it;
+// what does not agree with the surroundings here (somebody moved) is limited to what is seen here. px: n pictures of 8 bit, C: their cameras, z: distances of picture m
+void merge(int w, int h, int n, int m, const uint8_t *const *px, const Cam *C, const float *z, uint8_t *out) {
+  std::vector<View> V(n); for (int k = 0; k < n; k++) V[k] = view(&C[k], .3f); const uint8_t *a = px[m];
+  par(h, [&](int y) { for (int x = 0; x < w; x++) {
+    float mu[3] = {0, 0, 0}, sd[3] = {0, 0, 0}; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { const uint8_t *q = a + 3 * ((size_t)std::clamp(y + j, 0, h - 1) * w + std::clamp(x + i, 0, w - 1)); for (int c = 0; c < 3; c++) mu[c] += q[c], sd[c] += (float)q[c] * q[c]; }
+    for (int c = 0; c < 3; c++) mu[c] /= 25, sd[c] = 1.2f * sqrt(max(sd[c] / 25 - mu[c] * mu[c], 0.f)) + 1.5f;
+    const size_t o = 3 * ((size_t)y * w + x); float s[3] = {(float)a[o], (float)a[o + 1], (float)a[o + 2]}, W = 1; const View &v = V[m]; const float t = z[(size_t)y * w + x];
+    const float3 d = normalize(v.f + v.rt * ((2 * (x + .5f) / w - 1) * v.tx) + v.u * ((1 - 2 * (y + .5f) / h) * v.ty)), P = v.e + d * (t > 58 ? 1e5f : t);
+    for (int k = 0; k < n; k++) { if (k == m) continue; const View &u = V[k]; const float3 q = P - u.e; const float D = dot(q, u.f); if (D < .1f) continue;
+      const float X = (dot(q, u.rt) / (D * u.tx) + 1) * .5f * w - .5f, Y = (1 - dot(q, u.u) / (D * u.ty)) * .5f * h - .5f; if (!(X >= 1 && Y >= 1 && X < w - 2.01f && Y < h - 2.01f)) continue;
+      float far = 0; { const int a = (int)(X + .5f), b = (int)(Y + .5f); float e[3] = {0, 0, 0}; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { const uint8_t *r = px[k] + 3 * ((size_t)std::clamp(b + j, 0, h - 1) * w + std::clamp(a + i, 0, w - 1)); for (int c = 0; c < 3; c++) e[c] += r[c]; } for (int c = 0; c < 3; c++) far = max(far, fabs(e[c] / 25 - mu[c])); }
+      const float g = exp(-far * far / 16); if (g < .02f) continue;      // something else is there in that picture: somebody moved, nothing to learn from it
+      const int i = (int)X, j = (int)Y; const float fx = X - i, fy = Y - j; auto cr = [](float f, float *r) { r[0] = f * (-.5f + f * (1 - .5f * f)); r[1] = 1 + f * f * (1.5f * f - 2.5f); r[2] = f * (.5f + f * (2 - 1.5f * f)); r[3] = f * f * (.5f * f - .5f); }; float gx[4], gy[4]; cr(fx, gx); cr(fy, gy);
+      for (int c = 0; c < 3; c++) { float e = 0; for (int b = 0; b < 4; b++) { const uint8_t *r = px[k] + 3 * ((size_t)(j + b - 1) * w + i - 1) + c; e += gy[b] * (gx[0] * r[0] + gx[1] * r[3] + gx[2] * r[6] + gx[3] * r[9]); } s[c] += g * clamp(e, mu[c] - sd[c], mu[c] + sd[c]); } W += g; }
+    const uint q = hash((uint)(o * 7919 + m)); for (int c = 0; c < 3; c++) out[o + c] = (uint8_t)clamp(s[c] / W + (W > 1 ? ((q >> (8 * c)) & 255) / 255.f : .5f), 0.f, 255.f); } });
 }
 void finish(Img &I, float expo, float blm, int frame, const float *fade, float k, bool denoise, float keep, uint8_t *out) {
   const int w = I.w, h = I.h; resolve(I, k, denoise, keep); bloom(I, expo); const float4 *bl = I.pyr[0].data();

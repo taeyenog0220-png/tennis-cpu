@@ -151,60 +151,126 @@ def hairline(p, fem):
     """height above the hairline as a function of azimuth around the head"""
     az = np.degrees(np.arctan2(np.abs(p[:, 0]), p[:, 2] + .010))
     A = (0, 14, 28, 40, 52, 64, 74, 82, 92, 104, 118, 140, 180)
-    H = (.0760, .0745, .0740, .0720, .0600, .0420, .0220, -.0020, .0260, .0300, -.0050, -.0520, -.0620)
-    return p[:, 1] - np.interp(az, A, H) + (.004 if fem else 0.)
+    H = (.0715, .0725, .0745, .0725, .0600, .0420, .0220, -.0020, .0260, .0300, -.0050, -.0520, -.0620)
+    return p[:, 1] - np.interp(az, A, H) + (.011 if fem else 0.)
 
 
 SK_C, SK_R = np.array([0, .0325, -.0130]), np.array([.0745, .0875, .0975])
 
 
-def long_hair(rng, m=24000, n=17, length=.205):
-    """his hair: every strand grows out of the scalp, is combed back from the forehead, bends under its weight, lies on the hair below it and waves with its lock"""
+def crop_hair(rng, m=27000, n=13):
+    """his hair: short at the sides and in the neck, longer on top, parted on one side and swept over; a few locks fall on the forehead"""
     f = head_sdf(False)
-    p = SK_C + nz(rng.normal(size=(m * 4, 3))) * SK_R
-    h = hairline(p, False)
-    p = p[(h > rng.uniform(-.003, .008, len(h)) + .0025 * np.sin(p[:, 0] * 900))][:m]
-    p = p - (f(p.astype(F)) * 1.0)[:, None] * grad(f, p.astype(F), .001)
+
+    def edge(p):
+        az = np.arctan2(p[:, 0], p[:, 2] + .010)
+        return hairline(p, False) + .0022 * np.sin(az * 19 + 1) + .0014 * np.sin(az * 47)
+    p = SK_C + nz(rng.normal(size=(m * 4, 3)) + [0, .25, .1]) * SK_R
+    p = p[rng.random(len(p)) < _st(-.002, .010, edge(p)) ** 1.5][:m]
     e = SK_C + nz(rng.normal(size=(60000, 3)) + [0, .5, .8]) * SK_R                         # the first rows at the forehead stand closer
-    h = hairline(e, False)
-    e = e[(h > rng.uniform(-.003, .004, len(h))) & (h < .016) & (e[:, 2] > -.02)][:7000]
-    p = np.concatenate([p, e - (f(e.astype(F)))[:, None] * grad(f, e.astype(F), .001)])
+    h = edge(e)
+    e = e[(rng.random(len(e)) < _st(-.001, .008, h)) & (h < .018) & (e[:, 2] > .0)][:6000]
+    lk = SK_C + nz(rng.normal(size=(40000, 3)) * [.9, .5, .3] + [0, .6, .8]) * SK_R         # those that fall forward
+    h, K = edge(lk), np.array([-.021, -.008, .012, .027])
+    near = np.abs(lk[:, :1] - K[None])
+    lk = lk[(h > .002) & (h < .014) & (near.min(1) < .0062)][:1150]
+    fall = np.r_[np.zeros(len(p) + len(e)), np.ones(len(lk))] > 0
+    p = np.concatenate([p, e, lk])
+    p = p - f(p.astype(F))[:, None] * grad(f, p.astype(F), .001)
     m = len(p)
     nn = grad(f, p.astype(F), .002).astype(float)
-    c0 = nz(rng.normal(size=(260, 3)) + [0, .35, -.2])
-    own = np.argmax(nz(p - SK_C) @ c0.T, 1)
-    L0 = rng.normal(0, 1, (260, 3))
-    lock, ph, wl = L0[own], rng.uniform(0, 6.28, 260)[own] + rng.normal(0, .16, m), rng.uniform(.070, .105, 260)[own]
-    side = np.sign(p[:, 0] - .014 + rng.normal(0, .009, m))                               # parted a little off the middle
-    top = np.clip((p[:, 1] - .035) / .05, 0, 1)
-    front = np.clip((p[:, 2] - .01) / .06, 0, 1)
-    comb = np.stack([side * (.30 + .45 * front), .10 + .45 * front * top, -1.0 + 0 * top], 1) + lock * .07
-    down = np.stack([p[:, 0] * 2.2, -1.0 + 0 * top, -.45 - .3 * front], 1) + lock * .06
-    L = length * rng.uniform(.70, 1.05, m) * (.80 + .20 * top) * (1 + .06 * lock[:, 0])
-    L *= np.clip((p[:, 1] + .070) / .05, .45, 1)
-    ds = L / (n - 1)
-    lay = rng.random(m) ** .8                                                             # which layer of the hair it belongs to
+    c0 = nz(rng.normal(size=(420, 3)) + [0, .45, .1])
+    own = np.empty(m, int)
+    for i in range(0, m, 4000):
+        own[i:i + 4000] = np.argmax(nz(p[i:i + 4000] - SK_C) @ c0.T, 1)
+    own[fall] = 420 + np.argmin(np.abs(p[fall][:, :1] - K[None]), 1)
+    loose = rng.random(m) ** .7
+    lock, size = rng.normal(0, 1, (424, 3))[own], rng.uniform(.84, 1.12, 424)[own]
+    part = -.030
+    top = _st(.050, .088, p[:, 1] + .10 * np.clip(-p[:, 2] - .04, 0, 1) * 0)
+    front = _st(-.02, .065, p[:, 2])
+    side = np.tanh((p[:, 0] - part) / .006)
+    comb = np.stack([np.where(side > 0, .80 - .25 * front, -.75), .10 * front, -.62 - .15 * front], 1)
+    down = np.stack([p[:, 0] * 3., -1. + 0 * top, -.42 + 0 * top], 1)
+    way = nz(comb * top[:, None] + down * (1 - top[:, None])) + lock * (.10 + .10 * top[:, None])
+    L = (.0085 + .011 * _st(.0, .055, p[:, 1])) * (1 - top) + (.034 + .032 * front) * top
+    L *= rng.uniform(.80, 1.05, m) * size
+    up = nn * (.35 + .75 * top)[:, None] + np.array([0, .25, .10]) * (front * top)[:, None]
+    L[fall] = rng.uniform(.018, .066, fall.sum()) * size[fall]
     q = np.empty((m, n, 3))
     q[:, 0] = p
-    d = nz(nn * (.55 + .55 * front)[:, None] + nz(comb) * .8)
-    s = np.zeros(m)
+    d, s, ds = nz(up + way * .45), np.zeros(m), L / (n - 1)
+    lay = rng.random(m) ** .8                                                             # which layer of the hair it belongs to
+    bend = np.where(np.arange(424) % 2, 1., -1.)[own]
     for j in range(1, n):
         s = s + ds
-        g = np.clip(s / (.050 + .035 * top), 0, 1)[:, None]                               # stiff near the root, then the weight wins
-        d = nz(d * .55 + nz(comb * (1 - g) + down * g) * .55)
-        lat = nz(np.cross(d, nz(q[:, j - 1] - SK_C)))
-        w = np.sin(ph + s / wl * 6.283) * np.clip(s / .05, 0, 1)
-        e = nz(d + lat * (w * .27)[:, None] + nz(q[:, j - 1] - SK_C) * (.12 * np.cos(ph * 1.3 + s / wl * 6.283) * np.clip(s / .06, 0, 1))[:, None])
-        x = q[:, j - 1] + e * ds[:, None]
-        low = (.0010 + (.0040 + .0115 * np.clip(s / .06, 0, 1)) * lay)
+        t = s / L
+        g = np.clip(t * 1.3, 0, 1)[:, None]
+        out = np.clip(np.abs(q[:, j - 1, 0]) / .060, 0, 1)[:, None] ** 2                 # over the side it follows the head down
+        to = nz(way * (1 - .5 * out * g) + [0, -.55, 0] * g * top[:, None] + [0, -1.3, 0] * out * g)
+        if fall.any():
+            z = np.stack([.22 * bend * np.sin(t * 2.6) + .62, .55 - 2.1 * t, .75 - .75 * t], 1)
+            to[fall] = nz(z[fall] + lock[fall] * .16 + (loose[fall, None] - .5) * [.55, 0, 0])
+        d = nz(d * .62 + to * .42)
+        x = q[:, j - 1] + d * ds[:, None]
+        low = .0009 + np.clip(s / .022, 0, 1) * (.0016 + lay * (.0024 + .0135 * top * (1 - .75 * np.clip(np.abs(q[:, j - 1, 0]) / .068, 0, 1) ** 2)))
+        low[fall] = .0010 + .0050 * np.sin(np.pi * np.clip(t[fall], 0, 1)) + .0012 * lay[fall]
         for _ in range(2):
             X = x.astype(F)
             x = x + np.maximum(low - f(X), 0)[:, None] * grad(f, X, .001)
         q[:, j] = x
-    tip = np.stack([np.bincount(own, q[:, -1, a], 260) for a in range(3)], 1) / (np.bincount(own, minlength=260)[:, None] + 1e-9)
+    num = np.bincount(own, minlength=424)[:, None] + 1e-9
+    tip = np.stack([np.bincount(own, q[:, -1, a], 424) for a in range(3)], 1) / num
     t = np.linspace(0, 1, n)
-    q += (tip[own][:, None] - q[:, -1:]) * (t ** 2)[None, :, None] * .35                  # locks run together towards their ends
+    pull = (tip[own] - q[:, -1]) * np.where(fall, .30 * loose, (.34 * top + .08) * (.4 + .6 * loose))[:, None]
+    q += pull[:, None] * (t ** 1.6)[None, :, None]                                          # locks run together towards their ends
     return q
+
+
+def framing(rng, n=9):
+    """hers: fine strands that slipped out of the tail and frame the face"""
+    f = head_sdf(True)
+    out = []
+    for sg in (1, -1):
+        for az, L, k in ((8, .108, 46), (17, .114, 78), (28, .108, 84), (39, .096, 60)):              # the parted fringe: up, outwards, and down past the temples
+            a = np.radians(np.abs(az + rng.normal(0, 3., k)))
+            p = np.stack([sg * np.sin(a) * .07, .0655 - .012 * (a / .7) ** 2 + rng.normal(0, .0016, k), np.cos(a) * .085 - .012], 1).astype(F)
+            for _ in range(10):
+                p = p - ((f(p) - .0002)[:, None] * grad(f, p, .001)).astype(F)
+            q, x = [p], p.astype(float)
+            l, loose = L * rng.uniform(.42, 1.10, k) ** 1.0, rng.normal(0, 1, (k, 1))
+            for j in range(1, n):
+                t = j / (n - 1)
+                d = nz(np.array([sg * (.50 + .75 * np.sin(np.pi * min(t * 1.25, 1)) - .35 * t), .55 - 2.6 * t ** .8, .50 - 1.0 * t]) + loose * [.10, .05, .08] + rng.normal(0, .03, (k, 3)))
+                x = x + d * (l / (n - 1))[:, None]
+                X = x.astype(F)
+                x = x + np.maximum(.0012 + (.0060 + .0016 * loose[:, 0]) * np.sin(np.pi * min(t * .8 + .1, 1)) - f(X), 0)[:, None] * grad(f, X, .001)
+                X = x.astype(F)
+                x = x - np.maximum(f(X) - (.0085 + .0025 * loose[:, 0].clip(-1.5, 1.5)) * (.35 + .65 * np.sin(np.pi * min(t * .9 + .1, 1))), 0)[:, None] * grad(f, X, .001)      # it lies along the face
+                q.append(x)
+            q = np.stack(q, 1)
+            q = q + (q.mean(0) - q) * (np.linspace(0, 1, n) ** 1.5 * .30)[None, :, None]
+            out.append(q)
+        for az, y, L, k in ((52, .054, .092, 40), (58, .048, .108, 50), (66, .036, .070, 26)):
+            a = np.radians(az + rng.normal(0, 2.6, k))
+            u = np.stack([sg * np.sin(a), np.full(k, .1), np.cos(a)], 1)
+            p = np.stack([u[:, 0] * .07, y + .10 * (np.degrees(a) - az) / 57 * -.5 + rng.normal(0, .0012, k), u[:, 2] * .085 - .012], 1).astype(F)
+            for _ in range(10):
+                p = p - ((f(p) - .0002)[:, None] * grad(f, p, .001)).astype(F)
+            q, x = [p], p.astype(float)
+            ph, l = rng.uniform(0, 1.2), L * rng.uniform(.80, 1.05, k)
+            for j in range(1, n):
+                t = j / (n - 1)
+                d = nz(np.array([sg * (.38 - .80 * t + .30 * np.sin(5 * t + ph)), .15 - 1.6 * t ** .6, .30 - .55 * t]) + rng.normal(0, .06, (k, 1, 1))[:, 0] * [1, 0, .5] + rng.normal(0, .03, (k, 3)))
+                x = x + d * (l / (n - 1))[:, None]
+                X = x.astype(F)
+                x = x + np.maximum(.0012 + .0045 * np.sin(np.pi * t) - f(X), 0)[:, None] * grad(f, X, .001)
+                q.append(x)
+            q = np.stack(q, 1)
+            c = q.mean(0)
+            q = q + (c - q) * (np.linspace(0, 1, n) ** 1.5 * .34)[None, :, None]
+            out.append(q)
+    return np.concatenate(out)
 
 
 def fringe(fem, rng):
@@ -249,7 +315,7 @@ def fringe(fem, rng):
 def strands(fem):
     import anatomy as N
     rng = np.random.default_rng(21 + fem)
-    a = N.hair_strands(True)[:-3] if fem else [(long_hair(rng), .00011)]
+    a = N.hair_strands(True)[:-3] + [(framing(rng), .00010)] if fem else [(crop_hair(rng), .00011)]
     return [(q.astype(F), r) for q, r in a + fringe(fem, rng)]
 
 
@@ -263,26 +329,28 @@ def hair_base(fem, full=False):
     def g(p):
         h = hairline(p, False)
         q = np.abs(p) * np.array([1, 0, 0], F) + p * np.array([0, 1, 1], F)
-        d = smax(f(p) - .0005 - (.0165 if full else .0070) * np.clip((h - .004) / .035, 0, 1), (.0035 - h) * .8, .003)
+        az = np.arctan2(p[:, 0], p[:, 2] + .010)
+        h = h + .0022 * np.sin(az * 19 + 1) + .0014 * np.sin(az * 47)
+        T = _st(.050, .088, p[:, 1])
+        rise = (.0040 + .0110 * T) if full else (.0012 + .0050 * T)
+        d = smax(f(p) - .0003 - rise * np.clip((h - .006) / .022, 0, 1), ((.004 if full else .0075) - h) * .8, .003)
         d = smax(d, -ellip(q, (.080, .000, -.006), (.012, .030, .018)), .003)
-        b = smax(ellip(q, (.010, -.045, -.052), (.046, .085, .038)), -(f(p) - .0015), .003)               # what falls behind the ears and on the neck
-        if full:                                                     # from afar the outline of all the single hairs, down to the collar
-            b = smax(ellip(q, (.026, -.040, -.050), (.058, .092, .046)), -(f(p) - .0015), .003)
-            return smin(d, smax(b, p[:, 2] + .012, .010), .022)
-        return smin(d, smax(b, p[:, 2] + .032, .006), .010)
+        return d
     v, t = surface_nets(g, (-.105, -.170, -.150), (.105, .140, .11), .0034)
     return v, t, grad(g, v, .001)
 
 
 def band_mesh():
-    """the thin elastic band that keeps his hair out of the eyes"""
-    f = head_sdf(False)
+    """her thin elastic band: over the top of the head and down behind the ears"""
+    f = head_sdf(True)
 
     def g(p):
-        y = np.abs(p[:, 1] - (.086 + .42 * np.clip(.050 - p[:, 2], 0, .2)))
+        x = p - np.array([0, .03, -.004], F)
+        y = np.abs(x[:, 2] * .97 + x[:, 1] * -.22 - .012 * np.sin(x[:, 0] * 0))
         d = f(p)
-        return smax(smax(d - .0088, .0030 - d, .001), smax(y - .0034, p[:, 1] * 0 + (.012 - p[:, 1]), .001), .0014)
-    v, t = surface_nets(g, (-.095, .0, -.125), (.095, .135, .11), .0021)
+        up = .0066 + .0050 * np.clip((p[:, 1] - .05) / .05, 0, 1)
+        return smax(smax(d - up - .0014, up - .0012 - d, .0008), smax(y - .0046, .020 - p[:, 1], .001), .0012)
+    v, t = surface_nets(g, (-.100, -.08, -.10), (.100, .145, .08), .0019)
     return v, t, grad(g, v, .0008)
 
 

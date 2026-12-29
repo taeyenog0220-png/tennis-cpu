@@ -17,7 +17,7 @@ class Life:
         s.left, s.drive, s.heart, s.phase = 1., .15, 95., s.rng.random()
         s.effort = s.squint = s.brow = s.jaw = s.smile = s.stretch = s.glare = s.air = 0.
         s.lid, s.p = -1., 200.
-        s.hits = 0
+        s.hits, s.rest = 0, 0.
         s.said = None                                       # breath or voice for sound.py
         s.out = np.zeros(N, np.float32)
 
@@ -60,8 +60,16 @@ class Life:
         s.glare = lag(s.glare, sun * min(1., max(0., (c - .55) / .42)) ** 2, .15)
         grit = min(1., W.d['dust'] / 60 * W.d['wind'] / 8 + W.rain / 30 + W.snowfall / 6 + max(0., W.d['wind'] - 8) / 20)
         follow = m.phase in ('rally', 'serve') and m.last == 1 - i
-        s.squint = lag(s.squint, min(1., .85 * s.glare + .22 * sun * max(0., float(W.sun[1])) + .35 * grit + .25 * s.effort), .12)
-        if s.lid < 0 and (r.random() < dt * (.04 if follow else .32) * (1 + 3 * grit) or hit and r.random() < .7):
+        s.squint = lag(s.squint, min(1., .85 * s.glare + .22 * sun * max(0., float(W.sun[1])) + .35 * grit + .06 * s.effort), .12)
+        # nobody blinks while the ball is being struck: the eyes stay wide open on it and catch up a fifth of a second later
+        busy = me.mode in ('prep', 'swing') or me.mode == 'follow' and me.t_mode < .16
+        if hit and r.random() < .7:
+            s.rest = .22
+        due = 0. < s.rest <= dt
+        s.rest -= dt
+        if busy:
+            s.lid = -1.
+        elif s.lid < 0 and (due or r.random() < dt * (.04 if follow else .32) * (1 + 3 * grit)):
             s.lid = 0.
         blink = 0.
         if s.lid >= 0:
@@ -77,7 +85,7 @@ class Life:
         s.smile = lag(s.smile, 1. if won else -.65 if lost else -.18 * follow, .35)
         s.stretch = lag(s.stretch, max(s.effort ** .8, .30 * tired * max(0., -s.air)), .07)
         pant = max(0., s.drive - .35) * (.45 + .45 * max(0., -s.air))
-        s.jaw = lag(s.jaw, max(pant, .72 * s.effort if s.effort > .3 else 0., .45 if won else 0.), .06)
+        s.jaw = lag(s.jaw, max(pant, .34 * s.effort if s.effort > .3 else 0., .45 if won else 0.), .06)
         # what tiredness and light do to the play
         me.tire = tired
         me.vmax = s.v0 * (1 - .20 * tired)

@@ -4,12 +4,12 @@ GitHub lends 20 computers with 4 CPU cores each to a **public** repository for b
 
 | Actions -> | what it does | result |
 |---|---|---|
-| `film` | one computer simulates cloth, hair and water; 20 trace 30 pictures each; one puts the film together. `spp` = light paths per pixel (96 instead of the 24 this computer can afford) | release `film`: `highlight.mp4` |
+| `film4k` | one computer simulates cloth, hair and water of the two 4K films; every other one traces 30 pictures (3840x2160) and cleans them with their neighbours in time | artifacts `piece-*`, put together with `python src/highlight.py build/match.npz out.mp4 --film reel --size 3840x2160 --join` |
 | `light` | three computers measure the light of the stadium, one window size each: how it travels between sky, sun, lamps, court, stands and trees | release `light`: `light_*.bin` |
 
 The light holds for every hour and every weather, so the game never waits for the network: it multiplies it with the sky of the moment.
 Write `owner/name` into `cloud/source.txt` and the game fetches the light once at its next start and keeps it in `build/`.
 Without that file, or offline, or if the download is broken, the game measures the light itself at its first start (fewer samples).
 
-`cloud/match.npz.*` is the recorded match in pieces, so that every computer films the same match.
+The recorded match, the two finished players and the exposure lie in the release `data`, so that every computer films the same thing.
 Live pictures are not sent over the network.

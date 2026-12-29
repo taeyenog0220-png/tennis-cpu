@@ -91,6 +91,7 @@ struct Pool {
   std::vector<std::thread> th; std::mutex m, one; std::condition_variable go, fin;
   const std::function<void(int)> *fn = nullptr; std::atomic<int> next{0}; int n = 0, busy = 0; std::atomic<uint64_t> gen{0}; bool quit = false, open = false; int size;
   explicit Pool(int k, bool low = false) : size(k) { for (int i = 1; i < k; i++) th.emplace_back([this, low] { if (low) humble(); loop(); }); }
+  ~Pool() { { std::lock_guard<std::mutex> l(m); quit = true; } go.notify_all(); for (auto &t : th) t.join(); }
   void work() { int i; while ((i = next.fetch_add(1)) < n) (*fn)(i); }
   void loop() {
     uint64_t seen = 0; _mm_setcsr(_mm_getcsr() | 0x8040);

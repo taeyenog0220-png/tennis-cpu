@@ -25,6 +25,8 @@ API void e_frame(Eng *E, const float *mats, int nm, const float *lights, int nl,
   Scene &S = E->S; memcpy(S.M, mats, nm * sizeof(Mat)); memcpy(S.L, lights, nl * sizeof(Light)); memcpy(S.C, cam, sizeof(Cam)); S.wave.assign(wave, wave + (size_t)wn * wn); S.W = S.wave.data(); S.wn = wn; memcpy(S.BR, br, 48); S.nl = nl; for (int k = 0; k < nl; k++) { S.LN[k] = normalize(cross(S.L[k].u.xyz, S.L[k].v.xyz)); }
 }
 API void e_fall(Eng *E, int n, const float *q, int snow) { E->I.fall.assign(q, q + 7 * (size_t)n); E->I.snow = snow; E->I.S = &E->S; }      // rain or snow of this picture
+API void e_depth(Eng *E, float *o) { const Img &I = E->I; par(I.h, [&](int y) { for (int i = y * I.w; i < (y + 1) * I.w; i++) o[i] = I.nrm[i].w / I.acc[i].w; }); }
+API void e_merge(int w, int h, int n, int m, const uint8_t *px, const float *cams, const float *z, uint8_t *out) { std::vector<const uint8_t *> p(n); for (int k = 0; k < n; k++) p[k] = px + (size_t)k * w * h * 3; merge(w, h, n, m, p.data(), (const Cam *)cams, z, out); }
 API void e_render(Eng *E, int spp, int maxb) { render(E->S, E->I, spp, maxb); }
 API void e_finish(Eng *E, float expo, float blm, int frame, const float *fade, float k, int denoise, float keep, uint8_t *out) { finish(E->I, expo, blm, frame, fade, k, denoise, keep, out); }
 API Cloth *c_new(int n, int K, const int *adj, const float *rest, int KT, const int *vt, int nt, const int *tri, const float *pin) { return new Cloth(n, K, adj, rest, KT, vt, nt, tri, pin); }
@@ -50,6 +52,12 @@ API void c_get(Cloth *c, float *x, float *n) {
 
 // Closest material point of the posed skin mesh for clothcheck. Search both sides of a split
 // whenever the current best sphere crosses it. The same index gives its velocity.
+API void e_skin_page(int k, int n, const uint8_t *q, int pn, const float *pos) {
+  for (int i = 0; i < 256; i++) { const float c = i / 255.f; LIN[i] = c < .04045f ? c / 12.92f : powf((c + .055f) / 1.055f, 2.4f); }
+  Page &P = PAGE[k]; P.mip.clear(); P.n.clear(); P.pn = pn; P.pos.assign(pos, pos + 3 * (size_t)pn * pn); P.mip.emplace_back(q, q + 4 * (size_t)n * n); P.n.push_back(n);
+  while (n > 8) { const auto &a = P.mip.back(); const int m = n / 2; std::vector<uint8_t> b(4 * (size_t)m * m); par(m, [&](int y) { for (int x = 0; x < m; x++) for (int c = 0; c < 4; c++) { const uint8_t *p = &a[4 * ((size_t)2 * y * n + 2 * x) + c], *r = p + 4 * n; if (c == 3) b[4 * ((size_t)y * m + x) + c] = (p[0] + p[4] + r[0] + r[4] + 2) / 4; else { const float l = (LIN[p[0]] + LIN[p[4]] + LIN[r[0]] + LIN[r[4]]) / 4; b[4 * ((size_t)y * m + x) + c] = (uint8_t)(255 * (l < .0031308f ? l * 12.92f : 1.055f * powf(l, 1 / 2.4f) - .055f) + .5f); } } }); P.mip.push_back(std::move(b)); P.n.push_back(m); n = m; }
+}
+
 API void c_nearest(int n, const float *skin, int m, const float *cloth, int *out) {
   struct Point { float3 x; int id; };
   std::vector<Point> p(n);
@@ -61,7 +69,7 @@ API void c_nearest(int n, const float *skin, int m, const float *cloth, int *out
     self(self, l, k, (a+1)%3); self(self, k+1, r, (a+1)%3);
   };
   build(build, 0, n, 1);
-  for (int i = 0; i < m; i++) {
+  par((m + 1023) / 1024, [&](int J) { for (int i = J * 1024; i < std::min(m, J * 1024 + 1024); i++) {
     float3 x = F3(cloth[3*i], cloth[3*i+1], cloth[3*i+2]); float best = INF;
     auto test = [&](int k) {
       float3 v = x - p[k].x; float d = dot(v, v);
@@ -74,7 +82,7 @@ API void c_nearest(int n, const float *skin, int m, const float *cloth, int *out
       if (d*d < best) self(self, d < 0 ? k+1 : l, d < 0 ? r : k, (a+1)%3);
     };
     find(find, 0, n, 1);
-  }
+  } });
 }
 
 API void e_skin(int n, int nb, const float *v, const float *nn, const float *w, const float *A, const float *t, float *p, float *q) {
@@ -109,10 +117,11 @@ API void h_step(const float *wind, int m, int n, float *x, float *v, const float
     const float u = (s + 1.f) / sub; float3 r[3], T; for (int k = 0; k < 3; k++) r[k] = F3(mix(R0[3 * k], R1[3 * k], u), mix(R0[3 * k + 1], R1[3 * k + 1], u), mix(R0[3 * k + 2], R1[3 * k + 2], u)); T = F3(mix(T0[0], T1[0], u), mix(T0[1], T1[1], u), mix(T0[2], T1[2], u));
     auto out = [&](float3 q) { return F3(dot(r[0], q), dot(r[1], q), dot(r[2], q)); }; auto in = [&](float3 q) { return r[0] * q.x + r[1] * q.y + r[2] * q.z; };
     const float3 grav = F3(0, -9.81f, 0) - out(F3(0, -9.81f, 0)), W = F3(wind[0], wind[1], wind[2]);
-    for (int i = 0; i < m; i++) { float3 prev = F3(0), gp = F3(0), kick = F3(0); for (int j = 0; j < n; j++) {
+    for (int i = 0; i < m; i++) { float3 prev = F3(0), gp = F3(0), kick = F3(0); float len = 0; for (int j = 1; j < n; j++) { const float *e = g + 3 * (i * n + j); len += length(F3(e[0] - e[-3], e[1] - e[-2], e[2] - e[-1])); } const float stiff = clamp(::powf(.20f / max(len, .01f), 1.5f), 1.f, 9.f);      // a short hair is a stiff beam
+      for (int j = 0; j < n; j++) {
       const int a = i * n + j; const float3 G = F3(g[3 * a], g[3 * a + 1], g[3 * a + 2]), old = F3(x[3 * a], x[3 * a + 1], x[3 * a + 2]), goal = T + out(G); float3 V = F3(v[3 * a], v[3 * a + 1], v[3 * a + 2]), X;
       if (j == 0) X = goal; else {
-        const float t = (float)j / (n - 1), w = 11.f + 56.f * (1 - t) * (1 - t) * (1 - t); const float c = 2.f * w; const float3 vg = (old3(R1, T1, G) - old3(R0, T0, G)) / DT;      // hair rubs on hair: it is damped against the head, not against the room
+        const float t = (float)j / (n - 1), w = (11.f + 56.f * (1 - t) * (1 - t) * (1 - t)) * stiff; const float c = 2.f * w; const float3 vg = (old3(R1, T1, G) - old3(R0, T0, G)) / DT;      // hair rubs on hair: it is damped against the head, not against the room
         V += h * (grav + 1.5f * (W - V)); V = (V + h * w * w * (goal - old) + h * c * vg) / (1 + h * c + h * h * w * w); X = old + h * V;
         float3 q = in(X - T), e = (q - C) / S; const float3 eg = (G - C) / S; const float l = length(e), lm = min(length(eg), 1.07f); if (l < lm) X = T + out(C + e * (lm / (l + 1e-9f)) * S);
         for (int k = 0; k < 2; k++) { const float3 d = X - F3(b[4 * k], b[4 * k + 1], b[4 * k + 2]); X += d * max(0.f, b[4 * k + 3] / (length(d) + 1e-9f) - 1); }
@@ -133,9 +142,11 @@ API void t_step(const float *wind, int m, int n, float *x, float *v, const float
     for (int i = 0; i < m; i++) { float3 p = L(p0, p1, i, u); X[i * n] = p; X[i * n + 1] = p + L(d0, d1, i, u) * seg[i]; }
     for (int j = 0; j < n; j++) { float3 a = F3(0); for (int i = 0; i < m; i++) a += X[i * n + j]; a /= m; float R = .021f * (.4f + .85f * j / (n - 1)); for (int i = 0; i < m; i++) { float3 q = X[i * n + j] - a; X[i * n + j] -= q * (max(0.f, 1 - R / (length(q) + 1e-9f)) * .35f); } }
     for (int i = 0; i < m; i++) for (int j = 2; j < n; j++) { float3 &p = X[i * n + j]; for (int k = 0; k < 3; k++) { float3 q = p - F3(b[4 * k], b[4 * k + 1], b[4 * k + 2]); p += q * max(0.f, b[4 * k + 3] / (length(q) + 1e-9f) - 1); } }
-    for (int i = 0; i < m; i++) for (int j = 2; j < n; j++) X[i * n + j] += (X[i * n + j - 1] * 2 - X[i * n + j - 2] - X[i * n + j]) * (.06f * (1.2f - (float)j / n));      // hair is springy: it does not fold
-    for (int i = 0; i < m; i++) for (int j = 2; j < n; j++) { float3 a = X[i * n + j - 1], q = X[i * n + j] - a; X[i * n + j] = a + q * (seg[i] / (length(q) + 1e-9f)); }
-    for (int i = 0; i < m * n; i++) V[i] = clamp((X[i] - O[i]) / h, F3(-25), F3(25));
+    // a bundle of hair is springy: a bend spreads over its whole length instead of folding at one point
+    const float kb = 1 - expf(-h * 220.f); std::vector<float3> D(m * n, F3(0));
+    for (int r = 0; r < 4; r++) for (int i = 0; i < m; i++) { float3 *q = &X[i * n]; for (int j = 1; j < n - 1; j++) { float3 e = q[j] - (q[j - 1] + q[j + 1]) * .5f; float s = kb * (1.f - .55f * j / n); if (j > 1) q[j] -= e * (.5f * s); if (j > 2) q[j - 1] += e * (.25f * s); q[j + 1] += e * ((j > 1 ? .5f : 1.f) * s); } }
+    for (int i = 0; i < m; i++) for (int j = 2; j < n; j++) { float3 a = X[i * n + j - 1], q = X[i * n + j] - a, z = a + q * (seg[i] / (length(q) + 1e-9f)); D[i * n + j] = z - X[i * n + j]; X[i * n + j] = z; }
+    for (int i = 0; i < m; i++) for (int j = 0; j < n; j++) { float3 u = (X[i * n + j] - O[i * n + j]) / h; if (j > 1 && j < n - 1) u -= D[i * n + j + 1] * (.85f / h); V[i * n + j] = clamp(u * (1 / (1 + 1.2f * h)), F3(-25), F3(25)); }
   }
   for (int i = 0; i < m * n; i++) for (int k = 0; k < 3; k++) x[3 * i + k] = X[i][k], v[3 * i + k] = V[i][k];
 }

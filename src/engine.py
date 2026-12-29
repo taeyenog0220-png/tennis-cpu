@@ -98,6 +98,15 @@ class Args:
         return p
 
 
+def merge(px, cams, m, z):
+    """picture m of a run of neighbouring pictures (n,h,w,3), cleaned with what the others saw of the same places"""
+    n, h, w = px.shape[:3]
+    out = np.empty((h, w, 3), np.uint8)
+    a = Args()
+    dll().e_merge(w, h, n, int(m), a(px, np.uint8), a(cams), a(z), out.ctypes.data_as(C.c_void_p))
+    return out
+
+
 class Renderer:
     """path tracer + film finishing; the stadium is built once, the moving part for every frame"""
     def __init__(s, w, h, static=None):
@@ -125,6 +134,11 @@ class Renderer:
 
     def render(s, spp, maxb=5):
         s.d.e_render(s.p, int(spp), int(maxb))
+
+    def depth(s):
+        o = np.empty((s.h, s.w), F)
+        s.d.e_depth(s.p, o.ctypes.data_as(C.c_void_p))
+        return o
 
     def finish(s, expo=1., bloom=.10, frame=0, fade=(0, 0, 0, 0), k=.55, denoise=True, keep=.02):
         out = np.empty((s.h, s.w, 3), np.uint8)

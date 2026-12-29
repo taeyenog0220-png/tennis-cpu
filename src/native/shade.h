@@ -29,7 +29,7 @@ inline float noise3(float3 p) {              // value noise, the eight corner ha
 inline float fbm(float3 p, int o) { float s = 0, a = .5f; for (int i = 0; i < o; i++) { s += a * noise3(p); p = p * 2.03f + 7.1f; a *= .5f; } return s; }
 inline void basis(float3 n, float3 *t, float3 *b) { float s = n.z >= 0 ? 1.f : -1.f, a = -1 / (s + n.z), c = n.x * n.y * a; *t = F3(1 + s * n.x * n.x * a, s * c, -s * n.x); *b = F3(c, s + n.y * n.y * a, -n.y); }
 
-struct Surf { float3 fib = 0;  float3 p, n, ng, col; float rough, f0, metal, trans, coat; int type; float3 em; float3 cn; float crough; float3 r; float lvl; };
+struct Surf { float3 fib = 0;  float3 sp = 0, p, n, ng, col; float rough, f0, metal, trans, coat; int type; float3 em; float3 cn; float crough; float3 r; float lvl; };
 enum { T_DIFF = 0, T_SKIN = 1, T_CLOTH = 2, T_PLASTIC = 3, T_GLASS = 4, T_EMIT = 5, T_METAL = 6, T_BALL = 7, T_GROUND = 8, T_HAIR = 9, T_LIGHT = 10, T_LED = 11, T_FACE = 12, T_EYE = 13, T_SHOE = 14, T_SEAT = 15, T_CONC = 16, T_LEAF = 17, T_SCREEN = 18 };
 
 // drops sitting on a surface: jittered grid of caps. cover 0..1 = share of the cells that hold one; dn = tilt of the water surface
@@ -145,9 +145,46 @@ void ground(float3 p, const Cam *C, const float *W, int wn, Surf *s, float dist)
 
 float3 face_paint(float3 r, float3 c, float male, float *rough, float open);
 
+// skin.py: photographs of skin (sRGB, 4th channel = relief) with all their smaller versions, and where on the body every element lies
+struct Page { std::vector<std::vector<uint8_t>> mip; std::vector<int> n; std::vector<float> pos; int pn = 0; };
+static Page PAGE[4]; static float LIN[256];
+inline float4 page_at(const Page &P, int l, float u, float v) {
+  const int n = P.n[l]; const uint8_t *q = P.mip[l].data(); const float x = u * n - .5f, y = v * n - .5f; const int i = clamp((int)floor(x), 0, n - 2), j = clamp((int)floor(y), 0, n - 2); const float a = clamp(x - i, 0.f, 1.f), b = clamp(y - j, 0.f, 1.f);
+  const uint8_t *p0 = q + 4 * ((size_t)j * n + i), *p1 = p0 + 4 * n; float o[4]; for (int k = 0; k < 4; k++) { auto f = [&](int z) { return k < 3 ? LIN[z] : z / 255.f; }; o[k] = (f(p0[k]) * (1 - a) + f(p0[k + 4]) * a) * (1 - b) + (f(p1[k]) * (1 - a) + f(p1[k + 4]) * a) * b; }
+  return F4(o[0], o[1], o[2], o[3]);
+}
+inline float3 page_pos(const Page &P, float u, float v) {
+  const int n = P.pn; const float x = u * n - .5f, y = v * n - .5f; const int i = clamp((int)floor(x), 0, n - 2), j = clamp((int)floor(y), 0, n - 2); const float a = clamp(x - i, 0.f, 1.f), b = clamp(y - j, 0.f, 1.f); auto g = [&](int J, int I) { const float *p = &P.pos[3 * ((size_t)J * n + I)]; return F3(p[0], p[1], p[2]); };
+  return (g(j, i) * (1 - a) + g(j, i + 1) * a) * (1 - b) + (g(j + 1, i) * (1 - a) + g(j + 1, i + 1) * a) * b;
+}
+// colour at r = (u, v, page); r becomes the place on the body in metres, the relief tilts the normal. pix: size of a picture element of the image there
+inline float3 page_skin(Surf *s, float3 *r, float pix, float slope) {
+  const float r0z = r->z; const int k = clamp((int)(r0z + .5f), 0, 3); const Page &P = PAGE[k]; if (P.n.empty()) { *r = F3(0, 1, 0); return F3(.5f, .3f, .2f); }
+  const float z = k > 1 ? 2.f : 1.f, u = clamp(r->x * z, 0.f, 1.f), v = clamp(r->y * z, 0.f, 1.f), e = 1.f / P.pn; const float3 p = page_pos(P, u, v), du = (page_pos(P, u + e, v) - p) * (float)P.pn, dv = (page_pos(P, u, v + e) - p) * (float)P.pn; *r = p;
+  const float lu = length(du), lv = length(dv), size = max(sqrtf(lu * lv), .05f), L = log2f(max(pix * P.n[0] / size, 1e-3f)); const int top = (int)P.n.size() - 1; const float f = clamp(L, 0.f, (float)top); const int l = min((int)f, top - 1); const float4 a = page_at(P, l, u, v), b = page_at(P, l + 1, u, v); const float w = f - l;
+  if (slope > 0 && L < 2.5f && lu < 8 && lv < 8 && lu > .02f && lv > .02f) {
+    const float h = 1.f / P.n[l], c = a.w; const float hu = page_at(P, l, u + h, v).w - c, hv = page_at(P, l, u, v + h).w - c; const float3 tu = du / lu, tv = dv / lv; float3 n0 = cross(tu, tv); const float q = length(n0); if (q > .1f) { n0 = n0 / q; float3 g = tu * (hu * P.n[l] / lu) + tv * (hv * P.n[l] / lv); n0 = n0 * (r0z - k > .1f ? 1.f : -1.f); g = g * (.00055f * slope * (1 - smoothstep(1.2f, 2.5f, L)));      // 0.55 mm between the darkest and the brightest
+      const float3 ax = cross(n0, s->ng); const float cs = dot(n0, s->ng); g = g + cross(ax, g) + cross(ax, cross(ax, g)) / max(1 + cs, .05f); g -= s->ng * dot(g, s->ng); const float gl = length(g); if (gl > .6f) g = g * (.6f / gl); s->n = normalize(s->n - g); } }
+  return F3(a.x + (b.x - a.x) * w, a.y + (b.y - a.y) * w, a.z + (b.z - a.z) * w);
+}
+
+// The smooth normal of a mesh turned to the side that is seen. Near an outline it can look away although the triangle itself faces the eye: it is then bent just into view (to flip it would light the edge from inside, a black rim)
+inline float3 seen(const Geo &g, const Hit &h, float3 n, float3 d, float time) {
+  const Tri8 &P = g.bvh.tri[h.at >> 3]; const int i = h.at & 7; float e[6]; for (int k = 0; k < 6; k++) e[k] = P.v[k + 3][i] + P.d[k + 3][i] * time;
+  const float3 f = cross(F3(e[0], e[1], e[2]), F3(e[3], e[4], e[5])); if ((dot(f, d) > 0) == (dot(f, n) > 0)) n = -n;
+  const float c = dot(n, d); return c > -.03f ? normalize(n - d * (c + .03f)) : n;
+}
+
+// Where the smooth surface lies that the flat triangle stands for (Hanika 2021). A shadow ray that starts there does not run into the next facet when the light only grazes the skin
+inline float3 smooth_place(const Geo &g, const Hit &h, const float4 *VN, int4 ix, float3 p, float side, float time) {
+  const Tri8 &P = g.bvh.tri[h.at >> 3]; const int i = h.at & 7; float e[9]; for (int k = 0; k < 9; k++) e[k] = P.v[k][i] + P.d[k][i] * time;
+  const float3 a = F3(e[0], e[1], e[2]), v[3] = {a, a + F3(e[3], e[4], e[5]), a + F3(e[6], e[7], e[8])}; const float w[3] = {1 - h.u - h.v, h.u, h.v}; const int q[3] = {ix.x, ix.y, ix.z}; float3 o = p;
+  for (int k = 0; k < 3; k++) { const float3 n = VN[q[k]].xyz * side; const float l = min(dot(p - v[k], n), 0.f) / max(dot(n, n), 1e-6f); o -= n * (w[k] * l); } return o;
+}
+
 void shade(const Scene &SC, float3 o, float3 d, Hit h, float time, Surf *s) {
   const Cam *C = SC.C; const Mat *M = SC.M;
-  s->p = o + d * h.t; s->fib = F3(0); s->lvl = 1; s->em = 0; s->metal = 0; s->trans = 0; s->coat = 0; s->crough = .2f;
+  s->p = s->sp = o + d * h.t; s->fib = F3(0); s->lvl = 1; s->em = 0; s->metal = 0; s->trans = 0; s->coat = 0; s->crough = .2f;
   if (h.prim == -2) {
     s->ng = F3(0, 1, 0); ground(s->p, C, SC.W, SC.wn, s, h.t); return;
   }
@@ -162,23 +199,23 @@ void shade(const Scene &SC, float3 o, float3 d, Hit h, float time, Surf *s) {
     float w = 1 - h.u - h.v;
     float3 n = VN[ix.x].xyz * w + VN[ix.y].xyz * h.u + VN[ix.z].xyz * h.v;
     r = VR[ix.x].xyz * w + VR[ix.y].xyz * h.u + VR[ix.z].xyz * h.v;
-    s->n = normalize(n); s->ng = s->n; attr = VR[ix.x].w * w + VR[ix.y].w * h.u + VR[ix.z].w * h.v; wet = VN[ix.x].w * w + VN[ix.y].w * h.u + VN[ix.z].w * h.v;
+    s->n = normalize(n); if ((int)M[mi].col.w != T_GLASS) { const float3 n0 = s->n; s->n = seen(SC.g[h.geo], h, s->n, d, time); s->sp = smooth_place(SC.g[h.geo], h, VN, ix, s->p, dot(n0, s->n) < 0 ? -1.f : 1.f, time); } s->ng = s->n; attr = VR[ix.x].w * w + VR[ix.y].w * h.u + VR[ix.z].w * h.v; wet = VN[ix.x].w * w + VN[ix.y].w * h.u + VN[ix.z].w * h.v;
   }
   s->r = ix.z < 0 ? F3(0) : r;
   Mat m = M[mi]; int ty = (int)m.col.w;
   s->type = ty; s->col = m.col.xyz; s->rough = m.p.x; s->f0 = m.p.y; s->metal = ty == T_METAL ? 1 : 0; s->trans = m.p.z; s->cn = s->n;
   if (ty == T_GLASS) return;
   const float pix = h.t * 2 * SC.C->eye0.w / max(SC.C->dim.y, 1.f), g1 = 1 - smoothstep(.22f, .60f, pix * 1150.f), g2 = 1 - smoothstep(.22f, .60f, pix * 1700.f), g3 = 1 - smoothstep(.22f, .60f, pix * 210.f);      // a pattern finer than the picture can show is seen as its mean, not as specks or rings
-  if (dot(s->n, d) > 0) { s->n = -s->n; s->ng = s->n; } s->cn = s->n;
+  if (ix.z < 0 && dot(s->n, d) > 0) { s->n = -s->n; s->ng = s->n; } s->cn = s->n;
   if (ty == T_CLOTH) {
-    const float near = (1 - smoothstep(1.3f, 4.5f, h.t)) * g1; wet = clamp(wet, 0.f, 1.f);
+    const float ht = pix / .00088f, near = (1 - smoothstep(1.3f, 4.5f, ht)) * g1; wet = clamp(wet, 0.f, 1.f);
     float ua = fabs(s->ng.x) > fabs(s->ng.z) ? r.z : r.x, cu = ua * 1050.f, cf = cu - floor(cu) - .5f, cv = r.y * 1250.f + fabs(cf) * 1.3f; cv = cv - floor(cv) - .5f;        // jersey: columns of V stitches
     float wv = (1 - 2.4f * fabs(cv)) * (1 - 1.5f * fabs(fabs(cf) - .25f) * 2);
     s->col *= 1 + (.34f * wv - .10f) * near * (1 - .5f * wet);
     float wr = fbm(F3(r.x * 24.f, r.y * 13.f, r.z * 24.f), 3);     // fine creases below the resolution of the cloth mesh
     float3 q2 = F3(r.x * 24.f, r.y * 13.f, r.z * 24.f);
     float3 g = F3(0); if (h.t < 22) g = (F3(fbm(q2 + F3(.35f, 0, 0), 3), fbm(q2 + F3(0, .35f, 0), 3), fbm(q2 + F3(0, 0, .35f), 3)) - wr) * (1 - smoothstep(16.f, 22.f, h.t));
-    float3 tu = fabs(s->ng.x) > fabs(s->ng.z) ? F3(0, 0, 1) : F3(1, 0, 0); s->n = normalize(s->n + g * mix(.85f, .45f, wet) - near * (1 - .4f * wet) * (tu * (.55f * (cf > 0 ? cf - .25f : cf + .25f)) + F3(0, .50f * cv, 0)));
+    float3 tu = fabs(s->ng.x) > fabs(s->ng.z) ? F3(0, 0, 1) : F3(1, 0, 0); s->n = normalize(s->n + g * mix(.10f, .06f, wet) - near * (1 - .4f * wet) * (tu * (.55f * (cf > 0 ? cf - .25f : cf + .25f)) + F3(0, .50f * cv, 0)));
     if (wet > .01f) {                                                    // soaked fibres: light no longer leaves through air gaps, a film closes the weave
       float ed = clamp(wet * 1.5f - .30f + .9f * (fbm(r * 26.f, 3) - .45f), 0.f, 1.f); s->col *= F3(1) - .56f * ed * (F3(1) - s->col); s->rough = mix(s->rough, .62f, ed); s->coat = .16f * ed; s->crough = .46f; s->cn = s->n;
     }
@@ -208,13 +245,11 @@ void shade(const Scene &SC, float3 o, float3 d, Hit h, float time, Surf *s) {
       s->col = base; 
     }
   } else if (ty == T_SKIN) {
-    float f = fbm(r * 34.f, 4), f2 = fbm(r * 7.f + 3.f, 3), near = 1 - smoothstep(1.2f, 5.f, h.t);
-    s->col *= F3(.88f + .18f * f + .10f * f2, .82f + .22f * f + .14f * f2, .80f + .22f * f + .16f * f2);
+    const float near = 1 - smoothstep(1.2f, 5.f, pix / .00088f); s->col = page_skin(s, &r, pix, near); s->r = r; const float f = fbm(r * 34.f, 4);
     float blush = min(attr, 1.f);
     if (attr > 1.6f) { s->col = s->col * F3(1.10f, 1.05f, 1.08f) + F3(.05f, .035f, .035f); s->rough = .22f; }            // nails
     else {
-      s->col *= mix(F3(1), F3(1.02f, .80f, .78f), blush);
-      float mole = noise3(r * 170.f + 9.f); s->col *= 1 - .30f * smoothstep(.955f, .985f, mole);
+      s->col *= mix(F3(1), F3(1.01f, .90f, .89f), blush);
       s->rough += .10f * (f - .5f);
       float3 q = r * 1100.f; if (near * g1 > 0) { float b = noise3(q);
       s->n = normalize(s->n + .11f * near * g1 * (F3(noise3(q + F3(1, 0, 0)), noise3(q + F3(0, 1, 0)), noise3(q + F3(0, 0, 1))) - b)); }
@@ -228,18 +263,20 @@ void shade(const Scene &SC, float3 o, float3 d, Hit h, float time, Surf *s) {
       if (m.p.w - r.y < .014f) s->col *= .93f;
     }
   } else if (ty == T_FACE) {
-    s->type = T_SKIN; s->col = face_paint(r, s->col, m.p.w, &s->rough, attr); float near = 1 - smoothstep(1.0f, 4.f, h.t);
-    if (near > 0) {                                                      // pores, fine crossing lines, soft unevenness
+    const float3 spot = r; const bool inside = spot.y > .44f && spot.x < .14f; float near = 1 - smoothstep(1.0f, 4.f, pix / .00088f); s->type = T_SKIN; s->col = page_skin(s, &r, pix, inside ? 0.f : near); s->r = r;
+    if (inside) { const bool tooth = spot.x < .035f; s->type = tooth ? T_PLASTIC : T_SKIN; s->rough = tooth ? .16f : .30f; s->f0 = .045f; r = F3(0, -.06f, .05f); wet = 0; s->col *= clamp(.25f + attr * 1.5f, .25f, 1.f); }
+    else { const float3 c = s->col; const float lip = smoothstep(2.3f, 3.1f, c.x / max(c.y, .01f)) * smoothstep(.030f, .022f, fabs(r.x)) * smoothstep(.020f, .012f, fabs(r.y + .064f)), oil = exp(-(r.x * r.x) / 2.6e-4f) * smoothstep(-.06f, -.03f, r.y); s->rough = mix(mix(.50f, .40f, oil), .30f, lip); s->f0 = .028f; }
+    if (near > 0 && !inside) {                                                      // pores, fine crossing lines, soft unevenness
       float3 q = r * 1700.f, d1 = F3(0); float b = noise3(q), T = fbm(r * 40.f, 2); float po = beads(r, s->ng, .00125f, .75f, &d1); s->n = normalize(s->n - d1 * (.30f * po * near * g2 * smoothstep(.30f, .55f, T)) + .20f * near * g2 * (F3(noise3(q + F3(1, 0, 0)), noise3(q + F3(0, 1, 0)), noise3(q + F3(0, 0, 1))) - b));
       float3 z = r * 210.f; float c = noise3(z); s->n = normalize(s->n + .10f * near * g3 * (F3(noise3(z + F3(.5f, 0, 0)), noise3(z + F3(0, .5f, 0)), noise3(z + F3(0, 0, .5f))) - c)); s->col *= 1 - .10f * po * near * g2; }
     water(s, r, wet, h.t, .8f);
   } else if (ty == T_EYE) {                                              // r: eyeball frame, +z = gaze
     float a = .0119f * length(normalize(r).xy), an = atan2(r.y, r.x); s->type = T_PLASTIC;
-    float3 w = F3(.62f, .585f, .56f) * (1 - .25f * smoothstep(.006f, .0115f, a));
+    float3 w = F3(.50f, .465f, .44f) * (1 - .38f * smoothstep(.006f, .0115f, a));
     float vein = smoothstep(.62f, .70f, fbm(F3(r.x * 700.f, r.y * 1500.f, 1), 3)) * smoothstep(.006f, .010f, a); w = mix(w, F3(.50f, .20f, .17f), vein * .35f);
     float fib = noise3(F3(an * 14.f, a * 500.f, 2)) * .7f + noise3(F3(an * 31.f, 3, 5)) * .5f;
-    float3 ir = m.col.xyz * (.45f + 1.0f * fib) * (1 + .9f * smoothstep(.0042f, .0024f, a)); ir *= 1 - .75f * smoothstep(.0046f, .0058f, a);
-    s->col = r.z > 0 ? mix(ir, w, smoothstep(.0055f, .0061f, a)) : w; if (r.z > 0) s->col *= smoothstep(.0019f, .0023f, a);
+    float3 ir = m.col.xyz * (.45f + 1.0f * fib) * (1 + .9f * smoothstep(.0048f, .0027f, a)); ir *= 1 - .80f * smoothstep(.0050f, .0063f, a);
+    s->col = r.z > 0 ? mix(ir, w, smoothstep(.0061f, .0067f, a)) : w; if (r.z > 0) s->col *= smoothstep(.0021f, .0026f, a);
   } else if (ty == T_SHOE) {                                             // attr: 0 shoe, 2 laces, 3 lining. The parts are told apart by where a point lies, with the lines of anatomy.shoe_parts
     s->type = T_PLASTIC; const bool dark = m.p.w < 1.5f; const float near = (1 - smoothstep(1.6f, 6.f, h.t)) * g1; const float3 red = F3(.60f, .050f, .032f), white = F3(.74f, .74f, .72f);
     const float X = r.x - .003f, ax = fabs(X), lift = .0135f * pow(clamp((r.z - .125f) / .075f, 0.f, 1.f), 2.f) + .0050f * pow(clamp((-r.z - .050f) / .030f, 0.f, 1.f), 2.f), yy = r.y - lift, top = .0275f + .0045f * smoothstep(0.f, -.06f, r.z) + .0050f * smoothstep(.150f, .185f, r.z);

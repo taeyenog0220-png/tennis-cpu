@@ -19,6 +19,7 @@ from body import MIR
 F = np.float32
 WORK = os.environ.get('REEL_WORK', 'build')
 FPS = 30
+LOT = 30                                     # pictures of one take whose cloth and water lie in one file
 NW = 640                                     # ripple grid
 
 
@@ -35,6 +36,7 @@ class Tape:
         s.ev = pickle.loads(d['ev'].tobytes())
         s.T = (len(s.X) - 2) * s.dt
         s.weather, s.life = d['weather'], d['life']
+        s.G = d['gaze'] if 'gaze' in d else None
 
     def sky(s, t):
         """state of the world at time t"""
@@ -54,6 +56,14 @@ class Tape:
     def pose(s, t, p):
         i, a = s._i(t)
         return s.X[i, p] * (1 - a) + s.X[i + 1, p] * a
+
+    def look(s, t, p):
+        """what player p looks at"""
+        if s.G is None or not len(s.G):
+            return s.ball(t)[0]
+        q = min(max(t / s.dt / 10 - .9, 0.), len(s.G) - 1.001)
+        i = int(q)
+        return (s.G[i, p] * (1 - q + i) + s.G[i + 1, p] * (q - i)).astype(float)
 
     def ball(s, t):
         i, a = s._i(t)
@@ -151,15 +161,14 @@ def direct(T):
         a = ease(u) * .5 + u * .5
         eye = base - f(p) * (3.55 - .75 * a) + rk(p) * (-1.45 + .55 * a) + [0, .13 + .10 * a, 0]
         return dict(eye=eye, at=base + f(p) * 3. + rk(p) * .15 + [0, 1.12, 0], fov=44, focus=np.linalg.norm(eye - base) - .1, lens=.012)
-    S.append(Shot('open', 72, np.linspace(max(.03, t0), t0 + 2.4, 73), c1, expo=1.0, power=(1.1, 1.5, 1.1, 1.5, .5, .5)))
 
     # 2. serve in a speed ramp, low three-quarter view
     def c2(t, u):
         h = T.track(p, NCK, t, .25)
         eye = ground(base) + f(p) * (2.55 - .3 * u) + rk(p) * (2.15 - .9 * u) + [0, .42 + .25 * u, 0]
         k = ease((u - .15) / .5)
-        return dict(eye=eye, at=h * [1, 1, 1] + [0, -.12 + .34 * k, 0] + f(p) * .12, fov=44 + 6 * k, focus=np.linalg.norm(eye - h), lens=.014)
-    S.append(Shot('serve', 84, ramp(84, sA['t'], 66, .12, .85, 12), c2, power=(1.5, .5, 1.5, .5, 1., 1.), expo=1.05))
+        return dict(eye=eye, at=h * [1, 1, 1] + [0, -.16 + .36 * k, 0] + f(p) * .12, fov=39 + 7 * k, focus=np.linalg.norm(eye - h), lens=.014)
+    S.append(Shot('serve', 84, ramp(84, sA['t'], 66, .12, .85, 12), c2, power=(1.5, .5, 1.5, .5, 1., 1.), expo=1.05, lift=1.25))
 
     # 3. macro: ball on the strings (soft body)
     e3 = max(hits, key=lambda h: 3 * fresh(h, 'NIGHT') + h['speed'] / 15 - 40 * np.hypot(*np.clip(np.abs(h['off']) - .03, 0, 1)))
@@ -212,7 +221,7 @@ def direct(T):
         h = T.track(P, PEL, t, .22)
         eye = ground(h) + f(P) * 3.1 + [np.sign(run['pos'][0] - h[0]) * (.9 - .5 * u), .24 + .10 * u, 0]
         return dict(eye=eye, at=h * [1, 0, 1] + [0, .80, 0], fov=42, focus=np.linalg.norm(eye - h) - .1, lens=.020)
-    S.append(Shot('sprint', 60, run['t'] - 1.02 + np.linspace(0, 1.22, 61), c6, power=(.7, 1.5, .7, 1.5, 1., 1.) if run['player'] == 1 else (1.5, .7, 1.5, .7, 1., 1.), expo=1.05, lift=1.5 if T.sky(run['t'])[0] % 24 > 10 and T.sky(run['t'])[0] < 15 and T.sky(run['t'])[4] < 50 else 1.))         # high sun: exposed for the shaded front of the player
+    S.append(Shot('sprint', 60, run['t'] - 1.02 + np.linspace(0, 1.22, 61), c6, power=(.7, 1.5, .7, 1.5, 1., 1.) if run['player'] == 1 else (1.5, .7, 1.5, .7, 1., 1.), expo=1.05, lift=1.1 if T.sky(run['t'])[0] % 24 > 10 and T.sky(run['t'])[0] < 15 and T.sky(run['t'])[4] < 50 else 1.))         # high sun: exposed for the shaded front of the player
 
     # 7. macro: bounce in the water film next to a line
     line = lambda e: min(abs(abs(e['pos'][0]) - 4.09), abs(abs(e['pos'][2]) - 11.835), abs(abs(e['pos'][2]) - 6.375) if abs(e['pos'][0]) < 4.2 else 9)
@@ -249,6 +258,19 @@ def direct(T):
             return dict(eye=eye, at=ground(h) + [0, .98, 0], fov=43, focus=np.linalg.norm(eye - h) - .1, lens=.016)
         S.append(Shot('sun', 48, ramp(48, g8['t'], 24, .30, .60, 10), c8, expo=.95))
 
+    # his best forehand, from the front and a little below
+    fh = [h for h in hits if h['player'] == 0 and not h['serve'] and h['side'] > 0 and abs(h['t'] - g8['t'] if not (nets and not low) else 9) > .5 and h['t'] != e3['t']] or hits
+    fh = max(fh, key=lambda h: h['speed'] + 6 * any(x['winner'] == 0 and 0 < x['t'] - h['t'] < 2 for x in pts))
+
+    def c10(t, u):
+        P = fh['player']
+        h = T.track(P, PEL, t, .20)
+        a = np.radians(-30 + 34 * u) * k(P)
+        d = f(P) * np.cos(a) + r(P) * np.sin(a)
+        eye = ground(h) + d * 3.0 + [0, .62 + .12 * u, 0]
+        return dict(eye=eye, at=h + [0, .13, 0] + rk(P) * .22, fov=42, focus=np.linalg.norm(eye - h) - .12, lens=.018)
+    S.append(Shot('forehand', 72, ramp(72, fh['t'], 40, .16, .8, 12), c10, expo=1.05))
+
     # 9. last point: winning shot, then the winner lifts the racket while the camera cranes up
     last = pts[-1]
     w = last['winner']
@@ -263,14 +285,45 @@ def direct(T):
         eye = ground(c) + d * (1.15 + 1.75 * a) + [0, 1.42 - .55 * a, 0]
         return dict(eye=eye, at=c + [0, -.07 - .16 * a, 0], fov=38 + 6 * a, focus=np.linalg.norm(eye - c) - .08, lens=.008 + .004 * a)
     S.append(Shot('win', 60, tl + np.linspace(0, 2.0, 61), c9, power=(.5, 1.7, .5, 1.7, 1., 1.) if w == 1 else (1.7, .5, 1.7, .5, 1., 1.), expo=1.05))
+    light(T, S)
+    assert sum(s.n for s in S) == 600, sum(s.n for s in S)
+    return S
+
+
+def play(T):
+    """half a minute of the match as it is played: two whole rallies, real time, one take each, the camera behind the player as in the game (900 frames)"""
+    pts = [e for e in T.ev if e['kind'] == 'point']
+    a, b = sorted(sorted(pts, key=lambda e: -e['rally'])[:2], key=lambda e: -e['rally'])
+
+    def behind(p, t1):
+        z = -1. if p == 0 else 1.
+
+        def cam(t, u):
+            h, q = T.track(p, PEL, t, .45), T.btrack(t, .40)
+            eye = np.array([h[0] * .72, 2.45, z * min(abs(h[2]) * .55 + 11.12, 17.9 + .15 * np.tanh(abs(h[2]) * .55 + 11.12 - 17.9))])      # never through the back wall
+            return dict(eye=eye, at=np.array([h[0] * .45 + q[0] * .12, .30, z * 1.0]), fov=39, focus=np.linalg.norm(eye - h) + .6, lens=.0045)
+        return cam
+    S = []
+    for name, e, p, n, warm in (('play1', a, 0, 540, True), ('play2', b, 1, 360, False)):
+        t1 = e['t'] + .55
+        S.append(Shot(name, n, t1 - (n - np.arange(n + 1)) / FPS, behind(p, t1), expo=1.05, warm=warm, lift=1. if warm else .55 if world.load(T.sky(t1 - 5)).elev < -2 else .85))
+    light(T, S)
+    return S
+
+
+FILMS = dict(reel=direct, play=play)
+
+
+def light(T, S):
     import scene
     for s in S:
         s.sky = T.sky(.5 * (s.t[0] + s.t[-1]) if s.cam else s.kw['ev']['t'])
         if s.cam:
             c = s.cam(.5 * (s.t[0] + s.t[-1]), .5)
-            s.power = [.9 * q for q in scene.rim(c['eye'], c['at'], **({'front': .95} if s.name in ('serve', 'return', 'win') else {}))]
-    assert sum(s.n for s in S) == 600, sum(s.n for s in S)
-    return S
+            if s.kw.get('warm'):                              # the first rally is seen in the last hour of the day
+                world.load(s.sky)
+                s.sky = world.set(hour=16.9, day=275, cloud=30, precip=0, temp=18).vector()
+            s.power = [.9 * q for q in scene.rim(c['eye'], c['at'], **({'front': .95} if s.name in ('serve', 'return', 'win', 'forehand') else {}))]
 
 
 # --------------------------------------------------------------------------------------------------- water for match shots
@@ -404,7 +457,7 @@ def prepare(shot, path, out):
     world.load(shot.sky)
     for p in (0, 1):
         W[p].soak(sweat[p])
-    look = lambda t: T.ball(t)[0]
+    look = T.look
     need = []
     for f in range(shot.n):
         a, b = shot.times(f)
@@ -413,7 +466,7 @@ def prepare(shot, path, out):
     vis = [0, 1]
     t = t0 - .45
     for p in vis:
-        W[p].reset(T.pose(t, p), look(t))
+        W[p].reset(T.pose(t, p), look(t, p))
     sp = Spray(T, t0, t1, int(shot.t[0] * 1000) % 65536, True)
     sp.q = [q for q in sp.q if q[0] > t]
     c = shot.cam(.5 * (t0 + t1), .5)
@@ -431,7 +484,7 @@ def prepare(shot, path, out):
             h = min(1 / 600., tn - t)
             t += h
             for p in vis:
-                W[p].step(T.pose(t, p), look(t), h, max(1, int(np.ceil(h * 1200 - 1e-6))), wind=world.blow(T.pose(t, p)[NCK][0], 1.2, T.pose(t, p)[NCK][2], t))
+                W[p].step(T.pose(t, p), look(t, p), h, max(1, int(np.ceil(h * 1200 - 1e-6))), wind=world.blow(T.pose(t, p)[NCK][0], 1.2, T.pose(t, p)[NCK][2], t))
             sp.advance(t, h)
             for r in sp.rip:
                 rp.poke(*r)
@@ -447,14 +500,16 @@ def prepare(shot, path, out):
         else:
             x, v, r = keep
             drops.append((x.astype(F), (x + v * (tn - shot.times(f)[0])).astype(F), r.astype(F)))
-    pickle.dump(dict(cloth=out_c, axes=axes, wave=wave, drops=drops, powder=sp.powder, org=rp.org, size=size, sweat=sweat), open(out, 'wb'), 4)
+    for a in range(0, shot.n, LOT):
+        q = slice(a, a + LOT)
+        pickle.dump(dict(cloth=out_c[q], axes=axes[q], wave=wave[q], drops=drops[q], powder=sp.powder, org=rp.org, size=size, sweat=sweat), open(out.replace('.pkl', f'_{a // LOT}.pkl'), 'wb'), 4)
 
 
 # --------------------------------------------------------------------------------------------------- frame assembly (worker processes)
 _G = {}
 
 
-def _init(path, w, h):
+def _init(path, w, h, film='reel'):
     import scene as S
     from still import make_players
     _G['T'] = Tape(path)
@@ -463,12 +518,12 @@ def _init(path, w, h):
     _G['S'] = S
     _G['net'] = S.NetSkin(np.linspace(-B.POST_X, B.POST_X, 97), _G['T'].rest)
     _G['wh'] = (w, h)
-    _G['shots'] = direct(_G['T'])
+    _G['shots'] = FILMS[film](_G['T'])
 
 
-def _cache(shot):
-    if _G.get('cn') != shot.name:
-        _G['cn'], _G['cv'] = shot.name, pickle.load(open(WORK + f'/sim_{shot.name}.pkl', 'rb'))
+def _cache(shot, k):
+    if _G.get('cn') != (shot.name, k):
+        _G['cn'], _G['cv'] = (shot.name, k), pickle.load(open(WORK + f'/sim_{shot.name}_{k}.pkl', 'rb'))
     return _G['cv']
 
 
@@ -487,7 +542,8 @@ def build_frame(a):
     if shot.kind != 'match':
         import macro
         return si, f, macro.frame(_G, shot, f, seed)
-    c = _cache(shot)
+    c = _cache(shot, f // LOT)
+    fl = f % LOT
     ta, tb = shot.times(f)
     u0, u1 = f / shot.n, (f + shot.shutter) / shot.n
     soup = S.Soup()
@@ -495,31 +551,31 @@ def build_frame(a):
     b0, q = T.ball(ta)
     b1, _ = T.ball(tb)
     tm = .5 * (shot.t[0] + shot.t[-1])                 # one decision per shot, so nothing pops
-    near = [np.linalg.norm(T.pose(tm, p)[PEL] - shot.cam(tm, .5)['eye']) < 9 for p in (0, 1)]
+    near = [np.linalg.norm(T.pose(tm, p)[PEL] - shot.cam(tm, .5)['eye']) < 9 * max(1, w / 1280) ** 1.4 for p in (0, 1)]
     for p in (0, 1):
-        pos0, nn, tl0, _ = c['cloth'][f][0][p]
-        pos1, _, tl1, _ = c['cloth'][f][1][p]
+        pos0, nn, tl0, _ = c['cloth'][fl][0][p]
+        pos1, _, tl1, _ = c['cloth'][fl][1][p]
         av = _G['av'][p] if near[p] else _G['far'][p]
         sw = c['sweat'][p] if near[p] else None
         if sw:
             sw.p = _G['av'][p].sweat
         acc = (T.pose(ta + .02, p) - 2 * T.pose(ta, p) + T.pose(ta - .02, p)) / 4e-4           # what the muscles work against
-        axes = tuple(t[p] for t in c['axes'][f]) if 'axes' in c else (None, None)
-        S.add_player(soup, av, p, T.pose(ta, p), T.pose(tb, p), b0, b1, pos0, pos1, nn, None if tl0 is None else (tl0, tl1), sweat=sw, acc=acc, life=T.mood(ta, p), axes=axes)
+        axes = tuple(t[p] for t in c['axes'][fl]) if 'axes' in c else (None, None)
+        S.add_player(soup, av, p, T.pose(ta, p), T.pose(tb, p), T.look(ta, p), T.look(tb, p), pos0, pos1, nn, None if tl0 is None else (tl0, tl1), sweat=sw, acc=acc, life=T.mood(ta, p), axes=axes)
     soup.caps([b0], [b0], B.R, 'ball', [b1], [b1])
-    x0, x1, r = c['drops'][f]
+    x0, x1, r = c['drops'][fl]
     if len(r):
         soup.caps(x0, x0, r, 'white' if c['powder'] else 'water', x1, x1)
     c0, c1 = shot.cam(ta, u0), shot.cam(tb, u1)
     rain = S.fall(world, c0['eye'], c0['at'], ta, tb)
     cam = S.camera(c0['eye'], c0['at'], c0['fov'], c0['focus'], c0['lens'], c1['eye'], c1['at'], c1['focus'], w=w, h=h, seed=seed, wave=(*c['org'], c['size'], 1.), t=ta)
-    return si, f, dict(_common(shot, soup, cam, shot.power, c['wave'][f].astype(F), NW, S.quat_rows(q)), fall=rain)
+    return si, f, dict(_common(shot, soup, cam, shot.power, c['wave'][fl].astype(F), NW, S.quat_rows(q)), fall=rain)
 
 
 def _prep(a):
-    shot_name, path = a
+    shot_name, path, film = a
     T = Tape(path)
-    s = [x for x in direct(T) if x.name == shot_name][0]
+    s = [x for x in FILMS[film](T) if x.name == shot_name][0]
     world.load(s.sky)
     t = time.time()
     out = WORK + f'/sim_{s.name}.pkl'
@@ -553,6 +609,95 @@ def _unblock(it, sem):
         raise
 
 
+PIECE = 30                                   # pictures of a piece; two more on each side are traced to clean its ends
+
+
+def spans(shots):
+    """(take, first, behind last) of every piece; no piece crosses a cut"""
+    o = []
+    for i, s in enumerate(shots):
+        m = max(1, round(s.n / PIECE))
+        q = [round(s.n * j / m) for j in range(m + 1)]
+        o += [(i, a, b) for a, b in zip(q, q[1:])]
+    return o
+
+
+def pieces(A, shots, R, ctx, w, h):
+    """traces whole pieces. Neighbouring pictures of a take are carried over to each other (engine.merge), so every picture is made from the paths of five"""
+    import threading
+    import engine
+    import scene
+    import draw
+    gain = json.load(open(WORK + '/meter.json'))
+    sp, base = spans(shots), np.cumsum([0] + [s.n for s in shots])
+    os.makedirs(WORK + '/pieces', exist_ok=True)
+    for k in map(int, A.piece.split(',')):
+        out = WORK + f'/pieces/{A.film}_{k:03d}.mkv'
+        if os.path.exists(out):
+            continue
+        t0 = time.time()
+        i, a, b = sp[k]
+        s = shots[i]
+        fs = list(range(max(0, a - 2), min(s.n, b + 2)))
+        px, cams, dep = {}, {}, {}
+        todo = [(i, f, int(base[i] + f)) for f in fs]
+        pr = draw.writer(out + '.part.mkv', w, h, FPS, master=True)
+        nxt = a
+        with ctx.Pool(A.workers, _init, (A.match, w, h, A.film)) as pool:
+            sem = threading.Semaphore(A.workers + 2)
+
+            def feed():
+                for j in todo:
+                    sem.acquire()
+                    yield j
+            for _, f, fr in _unblock(pool.imap(build_frame, feed()), sem):
+                sem.release()
+                n = int(base[i] + f)
+                world.load(fr['sky'])
+                expo = fr['expo'] * scene.daylight(world) * gain[s.name] * s.kw.get('lift', 1.)
+                fr['lights'] = scene.through(fr['lights'])
+                R.scene(fr)
+                R.render(int(A.spp * (1.25 if s.kind != 'match' else 1)), A.bounces)
+                px[f], dep[f], cams[f] = R.finish(expo, frame=n, k=A.clean or .55), R.depth().astype(np.float16), np.asarray(fr['cam'], F)
+                while nxt < b and (nxt + 2 in px or f == fs[-1]):
+                    q = [g for g in range(nxt - 2, nxt + 3) if g in px]
+                    if s.kind == 'match':
+                        im = engine.merge(np.stack([px[g] for g in q]), np.stack([cams[g] for g in q]), q.index(nxt), dep[nxt].astype(F))
+                    else:
+                        im = px[nxt]
+                    pr.stdin.write(im.tobytes())
+                    nxt += 1
+                    for g in [g for g in px if g < nxt - 2]:
+                        del px[g], dep[g], cams[g]
+                print(f'{A.film} piece {k} {s.name} {f} {(time.time() - t0) / (fs.index(f) + 1):.1f}s/picture', flush=True)
+        pr.stdin.close()
+        if pr.wait():
+            raise SystemExit('the piece could not be stored')
+        os.replace(out + '.part.mkv', out)
+
+
+def join(A, shots):
+    import draw
+    import imageio_ffmpeg
+    import subprocess
+    w, h = map(int, A.size.split('x'))
+    N, sp = sum(s.n for s in shots), spans(shots)
+    lst = WORK + f'/{A.film}.txt'
+    open(lst, 'w').write(''.join(f"file 'pieces/{A.film}_{k:03d}.mkv'\n" for k in range(len(sp))))
+    rd = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-f', 'concat', '-i', lst, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
+    pr = draw.writer(A.out, w, h, FPS)
+    for n in range(N):
+        b = rd.stdout.read(w * h * 3)
+        assert len(b) == w * h * 3, f'picture {n} is missing'
+        if n > N - 13:                                        # out into the dark at the very end
+            b = (np.frombuffer(b, np.uint8) * (1 - (n - N + 13) / 13.)).astype(np.uint8).tobytes()
+        pr.stdin.write(b)
+    assert not rd.stdout.read(1)
+    pr.stdin.close()
+    pr.wait()
+    print('wrote', A.out, N, 'pictures')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('match')
@@ -566,7 +711,10 @@ def main():
     ap.add_argument('--nosim', action='store_true')
     ap.add_argument('--simonly', action='store_true')
     ap.add_argument('--resume', action='store_true')
-    ap.add_argument('--part', default='', help='i/n: trace only every n-th picture, starting at i, and stop before the film is put together')
+    ap.add_argument('--film', default='reel', choices=list(FILMS))
+    ap.add_argument('--piece', default='', help='i,j,..: trace only these pieces of PIECE pictures, clean each picture with its neighbours in time and store the pieces')
+    ap.add_argument('--join', action='store_true', help='put the finished pieces together')
+    ap.add_argument('--clean', type=float, default=0, help='strength of the denoiser')
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--bounces', type=int, default=5)
     A = ap.parse_args()
@@ -576,7 +724,9 @@ def main():
         faulthandler.dump_traceback_later(float(os.environ['DUMP']), exit=True)
     os.makedirs(WORK + '/frames', exist_ok=True)
     T = Tape(A.match)
-    shots = direct(T)
+    shots = FILMS[A.film](T)
+    if A.join:
+        return join(A, shots)
     names = A.shots.split(',') if A.shots else [s.name for s in shots]
     t0 = time.time()
     ctx = mp.get_context('spawn')
@@ -586,7 +736,7 @@ def main():
     make_players()                                     # sculpt once and cache, before the workers need the players
     if not A.nosim:
         with ctx.Pool(4) as pool:
-            for n, dt in pool.imap_unordered(_prep, [(n, A.match) for n in names]):
+            for n, dt in pool.imap_unordered(_prep, [(n, A.match, A.film) for n in names]):
                 print(f'  secondary simulation {n}: {dt:.0f}s', flush=True)
         print(f'simulation of all shots {time.time() - t0:.0f}s', flush=True)
     if A.simonly:
@@ -606,16 +756,15 @@ def main():
     if A.frames:
         fs = [int(x) for x in A.frames.split(',')]
         jobs = [(i, f, int(base[i] + f)) for i, s in enumerate(shots) if s.name in names for f in fs if f < s.n]
+    if A.piece:
+        return pieces(A, shots, R, ctx, w, h)
     fp = lambda n: WORK + f'/frames/{n:04d}.npy'
     todo = [j for j in jobs if not (A.resume and os.path.exists(fp(j[2])))]
-    if A.part:
-        i, n = map(int, A.part.split('/'))
-        todo = jobs[i::n] if not A.resume else [j for j in jobs[i::n] if not os.path.exists(fp(j[2]))]
     t1 = time.time()
     gain = json.load(open(WORK + '/meter.json')) if A.resume and os.path.exists(WORK + '/meter.json') else {}
     imgs = []
     full = A.step == 1 and not A.frames and w == 1280
-    with ctx.Pool(A.workers, _init, (A.match, w, h)) as pool:
+    with ctx.Pool(A.workers, _init, (A.match, w, h, A.film)) as pool:
         import threading
         sem = threading.Semaphore(A.workers + 3)          # bound the queue: frames are ~100 MB each
 
@@ -627,8 +776,6 @@ def main():
             sem.release()
             n = int(base[si] + f)
             fade = 0.
-            if n < 10:
-                fade = 1 - (n + 1) / 11
             if n > 582:
                 fade = (n - 582) / 17
             world.load(fr['sky'])
@@ -642,7 +789,7 @@ def main():
                 gain[nm] = meter(R, expo)
                 json.dump(gain, open(WORK + '/meter.json', 'w'))
             expo *= gain[nm] * shots[si].kw.get('lift', 1.)
-            img = R.finish(expo, frame=n, fade=(0, 0, 0, fade if full else 0))
+            img = R.finish(expo, frame=n, fade=(0, 0, 0, fade if full else 0), **({'k': A.clean} if A.clean else {}))
             if full:
                 np.save(fp(n), img)
             else:
@@ -650,8 +797,6 @@ def main():
             if k % 20 == 0 or not full:
                 print(f'{shots[si].name} {f}  {k + 1}/{len(todo)}  {(time.time() - t1) / (k + 1):.2f}s/frame, this one traced in {time.time() - tr:.1f}s', flush=True)
     print(f'rendering {time.time() - t1:.0f}s', flush=True)
-    if A.part:
-        return
     if A.sheet:
         c = min(4, len(imgs))
         while len(imgs) % c:

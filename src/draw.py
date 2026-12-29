@@ -12,9 +12,11 @@ def png(path, img):
         f.write(b'\x89PNG\r\n\x1a\n' + c(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + c(b'IDAT', zlib.compress(raw, 4)) + c(b'IEND', b''))
 
 
-def writer(path, w, h, fps=30, crf=15):
+def writer(path, w, h, fps=30, crf=15, master=False):
     import imageio_ffmpeg
     exe = imageio_ffmpeg.get_ffmpeg_exe()
+    if master:                                                 # a piece of a film, as good as unchanged
+        return subprocess.Popen([exe, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-', '-an', '-c:v', 'libx264rgb', '-preset', 'veryfast', '-crf', '4', path], stdin=subprocess.PIPE)
     return subprocess.Popen([exe, '-y', '-loglevel', 'error', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', f'{w}x{h}', '-r', str(fps), '-i', '-',
                              '-an', '-c:v', 'libx264', '-preset', 'slow', '-crf', str(crf), '-pix_fmt', 'yuv420p',
                              '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-movflags', '+faststart', path], stdin=subprocess.PIPE)

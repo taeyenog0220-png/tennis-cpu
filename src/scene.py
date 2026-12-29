@@ -32,17 +32,17 @@ mat('shirtB', (.62, .175, .135), CLOTH, .82, .3, .13, .5)
 mat('shortsB', (.74, .75, .77), CLOTH, .85, .4, .08, .3)
 mat('capA', (.014, .020, .040), CLOTH, .85, .0, 0, 0)
 mat('capB', (.78, .79, .81), CLOTH, .8, .0, 0, 0)
-mat('hairA', (.050, .029, .016), HAIR, .42, .045, 0, 1)
-mat('hairB', (.205, .115, .050), HAIR, .42, .045, 0, 1)
-mat('strandA', (.098, .055, .028), HAIR, .32, .05, 0, 0)
-mat('strandB', (.42, .255, .120), HAIR, .32, .05, 0, 0)
+mat('hairA', (.022, .014, .009), HAIR, .36, .045, 0, 1)
+mat('hairB', (.098, .061, .036), HAIR, .42, .045, 0, 1)
+mat('strandA', (.031, .0195, .0125), HAIR, .26, .05, 0, 0)
+mat('strandB', (.150, .098, .058), HAIR, .32, .05, 0, 0)
 mat('lash', (.018, .012, .009), HAIR, .45, .04, 0, 0)
 mat('browB', (.150, .085, .045), HAIR, .45, .04, 0, 0)
 mat('browA', (.045, .027, .017), HAIR, .45, .04, 0, 0)
 mat('shoeA', (.016, .016, .018), SHOE, .48, .04, 0, 1)
 mat('shoeB', (.74, .75, .76), SHOE, .42, .04, 0, 2)
-mat('eyeA', (.070, .034, .014), EYE, .05, .030)
-mat('eyeB', (.075, .070, .042), EYE, .05, .030)
+mat('eyeA', (.095, .052, .022), EYE, .05, .030)
+mat('eyeB', (.070, .074, .050), EYE, .05, .030)
 mat('frameA', (.70, .71, .73), PLAST, .16, .06, 0, 3)
 mat('frameB', (.012, .013, .016), PLAST, .16, .06)
 mat('grip', (.02, .02, .022), DIFF, .75, .03)
@@ -387,13 +387,44 @@ def add_player(soup, av, who, X0, X1, look0, look1, *a, **k):
         soup.c[i] = tuple(q * m for q in soup.c[i][:4]) + soup.c[i][4:]
 
 
+def _folds(av, nm, x, a, b, nn, rt, rv, at, w, still, n, e):
+    """a second, finer level of the cloth mesh that carries the folds"""
+    from anatomy import phong_sub
+    import folds
+    key = id(av), nm
+    u, q = av.topo.get((nm, 2)) or (None, None)
+    if u is None:                                                         # all triangles: which of them are visible changes from picture to picture
+        full = av.topo[nm][1]
+        _, _, q, (u, _) = phong_sub(a, nn, full)
+        av.topo[nm, 2] = u, q
+    if len(rt) != len(q) // 4:
+        keep = np.zeros(len(av.topo[nm][1]), bool)
+        code = lambda t: t[:, 0].astype(np.int64) * len(a) ** 2 + t[:, 1] * len(a) + t[:, 2]
+        keep = np.isin(code(av.topo[nm][1]), code(rt))
+        q = q[np.tile(keep, 4)]
+    topo = u, av.topo[nm, 2][1]
+    b = b if still else phong_sub(b, nn, None, topo)[0]
+    a, nn, _, _ = phong_sub(a, nn, None, topo)
+    mid = lambda z, e: np.concatenate([z, (z[e[:, 0]] + z[e[:, 1]]) / 2]).astype(F)
+    rv, at = mid(rv, u), mid(at, u)
+    w = None if w is None else mid(w, u)
+    h = folds.height(key, av.gar[nm][0], av.gar[nm][1], x, rv, lambda z: mid(mid(z, e), u), at)[:, None]
+    p = (a + nn * h).astype(F)
+    b = p if still else (b + nn * h).astype(F)
+    from cloth import _normals
+    return p, b, _normals(p, topo[1]), q, rv, at, w
+
+
 def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=None, strings=True, sweat=None, acc=None, life=None, axes=(None, None)):
     import anatomy as N
     AB = 'AB'[who]
     A0, t0, R0, T0 = av.bones(X0, look0, axes[0], 0.)
     still = X1 is X0
     A1, t1, R1, T1 = (A0, t0, R0, T0) if still else av.bones(X1, look1, axes[1], 0.)
-    bv, bn = av.flex(X0, acc)
+    life = np.zeros(12) if life is None else life
+    gz = nz(R0[B_HEAD].T @ (np.asarray(look0, float) - T0[B_HEAD])) if look0 is not None else np.array([0, 0, 1.])
+    gz = np.clip(gz[:2], (-.4, -.30), (.4, .22))
+    bv, bn = av.flex(R0, av.face.pull(life, gz))
     p, n = av.skin(bv, av.bw, A0, t0, bn)
     p1 = p if still else av.under_cloth(av.skin(bv, av.bw, A1, t1), cloth1, n)
     p = av.under_cloth(p, cloth0, n)
@@ -404,16 +435,21 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
         cloth0, cloth1, clothn, p, q, hid = layers(av, cloth0, cloth1, clothn, p, p1, n)
         p1 = p if still else q
     see = (lambda w, n: sweat.see(w) if n == len(sweat.p.map[w][0]) else None) if sweat else lambda w, n: None      # coarse far-away players stay plain
-    soup.mesh(p, seen(av.bt, hid.get('skin')), n, 'skin' + AB, av.bv, p1, av.ba, see('skin', len(p)))
+    if av.fine:
+        if not hasattr(av, 'relief'):
+            from muscle import Relief
+            av.relief = Relief(av)
+        wet = see('skin', len(p))
+        q, m, q1, h, bt, (uv, ba, wet) = av.relief(p, n, p1, X0, X1, hid.get('skin'), av.buv, av.ba, wet)
+        soup.mesh(q, seen(bt, h), m, 'skin' + AB, uv, q1, ba, wet)
+    else:
+        soup.mesh(p, seen(av.bt, hid.get('skin')), n, 'skin' + AB, av.buv, p1, av.ba, see('skin', len(p)))
     k = av.pl.k
 
     def rigid(mesh, b, nm, k=1., rest=None, attr=None, wet=None):
         v, t, nn = mesh[:3]
         v = v * k
         soup.mesh(v @ R0[b].T + T0[b], t, nn @ R0[b].T, nm, mesh[0] if rest is None else rest, v @ R1[b].T + T1[b], attr, wet)
-    life = np.zeros(12) if life is None else life
-    gz = nz(R0[B_HEAD].T @ (np.asarray(look0, float) - T0[B_HEAD])) if look0 is not None else np.array([0, 0, 1.])
-    gz = np.clip(gz[:2], (-.4, -.30), (.4, .22))
     if av.face is not None:
         hv, hn, op = av.face.mesh(av.head[0], av.head[2], life, gz)
         rigid((hv, av.head[1], hn), B_HEAD, 'face' + AB, k, av.head[3], op, see('face', len(hv)))
@@ -430,9 +466,10 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
         rigid(av.hair, B_HEAD, 'hair' + AB, k)
     rigid(av.cap, B_HEAD, 'cap' + AB, k, None, None if av.fem else np.full(len(av.cap[0]), .05), None if av.fem or not sweat else np.clip(1.1 - (av.cap[0][:, 1] - .052) / .03, .2, 1) * min(1., sweat.hf.mean() / 40))
     if av.fem:                                                       # hair tie
+        from groom import TIE
         q = np.linspace(0, 2 * np.pi, 28, endpoint=False)
         w = .0008 * np.sin(q * 9)
-        v, nn, t = tube(np.stack([(.0125 + w) * np.cos(q), .068 + (.0125 + w) * np.sin(q), -.1335 + .003 * np.sin(q)], 1), .0052, 12, True)
+        v, nn, t = tube(np.stack([(.0118 + w) * np.cos(q), TIE[1] + (.0118 + w) * np.sin(q), TIE[2] + .002 * np.sin(q)], 1), .0036, 12, True)
         rigid((v, t, nn), B_HEAD, 'bandB', k, None, np.full(len(v), .05))
     # eyes: turned towards what the player watches, at most 24 degrees out of the head axis
     H0, H1 = R0[B_HEAD], R1[B_HEAD]
@@ -445,7 +482,7 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
     G = np.stack([xx, np.cross(g, xx), g], -1)
     ev, et, en = av.eye[:3]
     for sg in (1, -1):
-        c = EYE_C * [sg, 1, 1]
+        c = av.eyec * [sg, 1, 1]
         q = (ev @ G.T + c) * k
         soup.mesh(q @ H0.T + c0, et, en @ G.T @ H0.T, 'eye' + AB, ev, q @ H1.T + c1)
     for j, (s, r) in enumerate(av.strands):
@@ -469,28 +506,7 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
         g = lambda R, T: (v @ R[b].T + T[b]) * (1 - w) + ((v - ball) @ R[c].T + T[c]) * w
         q = nn * f
         soup.mesh(g(R0, T0), t if m > 0 else t[:, ::-1], nz((q @ R0[b].T) * (1 - w) + (q @ R0[c].T) * w), 'shoe' + AB, rest, g(R1, T1), code)
-    wh = np.full(len(av.handL[0]), 0. if sweat is None else min(.55, float(sweat.h.mean()) / 60))
-    v, t, nn, at = av.handL                                          # one skin from the forearm to the fingers: the wrist bends in between
-    w = N.wrist(v)[:, None]
-    q = lambda a, R: a @ R[B_HAL].T * (1 - w) + a @ R[B_FAL].T * w
-    keep = lambda a, R: q(a, R) * np.linalg.norm(a, axis=1, keepdims=True) / (np.linalg.norm(q(a, R), axis=1, keepdims=True) + 1e-9)          # a bend does not make it thinner
-    soup.mesh(keep(v, R0) + T0[B_HAL], t, nz(q(nn, R0)), 'skin' + AB, v + [0, 2, 0], keep(v, R1) + T1[B_HAL], at, wh)
-    r0, q0 = racket_frame(X0)
-    r1, q1 = racket_frame(X1)
-    v, t, nn, at = av.handR
-    soup.mesh(v @ r0.T + q0, t, nn @ r0.T, 'skin' + AB, v + [0, 2, 0], v @ r1.T + q1, at, np.full(len(v), wh[0]))
     add_racket(soup, X0, X1, who, strings)
-    # wrists: a flexible sleeve of skin from the end of the forearm into the heel of each hand
-    for w, e, h0, h1 in ((10, 8, r0 @ np.array([-.031, -.006, -.006]) + q0, r1 @ np.array([-.031, -.006, -.006]) + q1),):
-        def path(X, h):
-            d = nz(X[w] - X[e])
-            a, b = X[w] - d * .035, X[w] + d * .012
-            u = np.linspace(0, 1, 13)[:, None]
-            return a * (1 - u) ** 3 + 3 * (a * .55 + b * .45) * u * (1 - u) ** 2 + 3 * b * u * u * (1 - u) + h * u ** 3
-        rr = np.interp(np.linspace(0, 1, 13), (0, .3, .55, .8, 1), (.0215, .0225, .0235, .0225, .0190)) * (1.03 if who == 0 else .84)
-        a, nn, tt = tube(path(X0, h0), np.stack([rr, rr], 1), 24)
-        soup.mesh(a, tt, nn, 'skin' + AB, a * 0 + [.3, 1.5, 0] + np.stack([np.arange(len(a)) % 24 * .006, np.arange(len(a)) // 24 * .009, 0 * a[:, 0]], 1),
-                  tube(path(X1, h1), np.stack([rr, rr], 1), 24)[0])
     # terry wrist bands: both arms for him, racket arm for her
     m = 40 if av.fine else 16
     for w, e in (((9, 7), (10, 8)) if who == 0 else ((10, 8),)):
@@ -503,8 +519,8 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
         soup.mesh(q0, tt, nn, 'band' + AB, np.repeat(u, m, 0) * [.07, 0, 0] + np.tile(np.arange(m)[:, None], (len(u), 1)) * [0, .2 / m, 0], q1, np.full(len(q0), .05))
     if av.collar is not None:
         v, t, nn, at = av.collar
-        q, m = av.skin(v, av.cw, A0, t0, nn)
-        soup.mesh(q, t, m, 'shirt' + AB, v, q if still else av.skin(v, av.cw, A1, t1), at)
+        q, m = av.fold(A0, t0, cloth0['shirt'], True)
+        soup.mesh(q, t, m, 'shirt' + AB, v, q if still else av.fold(A1, t1, cloth1['shirt'])[0], at)
     for nm, (rv, rt) in av.gar.items():
         a, nn, b, at = cloth0[nm], clothn[nm], cloth1[nm], av.ga[nm]
         w = see(nm, len(a))
@@ -520,6 +536,7 @@ def _player(soup, av, who, X0, X1, look0, look1, cloth0, cloth1, clothn, tail=No
             w = None if w is None else np.concatenate([w, (w[e[:, 0]] + w[e[:, 1]]) / 2])
             if nm in hid:
                 rt = seen(rt, np.concatenate([hid[nm], hid[nm][e].all(1)]))
+            a, b, nn, rt, rv, at, w = _folds(av, nm, cloth0[nm], a, b, nn, rt, rv, at, w, still, len(clothn[nm]), e)
         soup.mesh(a, rt, nn, nm + AB, rv, b, at, w)
     if tail is not None:
         a, b = tail
