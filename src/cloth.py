@@ -6,7 +6,7 @@ from world import W
 import ctypes as C
 import engine
 from engine import F
-from player import NCK, WRL, WRR, HDL, GRP, TIP, SID
+from player import NCK, SHL, SHR, WRL, WRR, HDL, GRP, TIP, SID
 from body import B_PEL, B_MID, B_THL, B_THR, B_NECK, B_CHE, B_FAL, B_FAR, B_HEAD, B_UAL, B_UAR, ARM_L, ARM_R, MIR, nz
 
 
@@ -458,6 +458,8 @@ def layers(av, c0, c1, n0, p, p1, nn):
             j = np.union1d(j, np.where((av.bv[:, 1] < y + .06) & (av.bv[:, 1] > y - .10) & (av.bw[:, [B_THL, B_THR]].sum(1) > .3))[0])
         p[j], p1[j], hid['skin'][j] = cover(j, g, deep=.085) if g == 'shorts' else cover(j, g)      # a bent thigh pushes far into the wide leg of the shorts
     hid['skin'] &= ~((np.abs(av.bv[:, 0]) < .10) & (av.bv[:, 1] > av.x0[NCK, 1] - .13))      # the open collar lets one look in
+    for q in (SHL, SHR):                                          # and so does the wide sleeve of a lifted arm
+        hid['skin'] &= ((av.bv - av.x0[q]) ** 2).sum(1) > (.25 * av.pl.k) ** 2
     j = np.where(av.bw[:, [B_CHE] + ARM_L + ARM_R].sum(1) > .5)[0]        # armpits: near the edge of the sleeve, but below cloth when the arm is up
     j = j[~np.isin(j, covered(av, 'shirt'))]
     p[j], p1[j], _ = cover(j, 'shirt', face=.25)

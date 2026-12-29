@@ -255,7 +255,7 @@ def hand_pose(M, v0, C=None):
             x, fx = y, fy
         sd = max(.03, sd * .996)
     par.update(zip(keys, x))
-    for f, k in (('index', .22), ('middle', .30), ('ring', .36), ('pinky', .40)):      # the free hand: the tendons pull the fingers a little closed
+    for f, k in (('index', .11), ('middle', .15), ('ring', .19), ('pinky', .22)):      # the free hand: the tendons pull the fingers a little closed
         for j in (1, 2, 3):
             par[f'l_{f}{j}_rz'] = k * (1, 1.15, .8)[j - 1]
     par['l_thumb1_rz'], par['l_thumb2_rz'] = .12, .22
@@ -407,8 +407,10 @@ class Mimic:
         def a(n, w):
             c[_facs[n]] += w
         breath, tired, effort, blink, squint, brow, jaw, smile, stretch, heart, glare, air = (float(z) for z in q)
+        squint = min(1., squint + .30 * effort)                              # who strikes hard narrows the eyes and sets the jaw: he is not startled
+        jaw, stretch = jaw * (1 - .55 * effort), stretch * (1 - .45 * effort)
         up, down, yes, no = max(0., brow), max(0., -brow), max(0., smile), max(0., -smile)
-        low = min(1., max(0., -float(gaze[1])) * 2.2)                        # the lid already follows a look down: a half closed eye would shut
+        low = min(1., max(0., -float(gaze[1])) * 2.2) * (1 - .55 * effort)                        # the lid already follows a look down: a half closed eye would shut
         a('eyesClosed', min(1., .33 * (1 - .62 * low) + (.67 + .30 * low) * blink)), a('lidTightener', (.22 + .70 * squint) * (1 - blink) * (1 - .6 * low)), a('cheekRaiser', min(1., .55 * squint + .60 * yes + .45 * stretch))
         a('browLowerer', min(1.1, .95 * down + .25 * squint)), a('innerBrowRaiser', .75 * up + .35 * no), a('outerBrowRaiser', .70 * up)
         a('jawDrop', min(1., .52 * jaw)), a('lipCornerPuller', .85 * yes + .11 * (1 - no)), a('lipCornerDepressor', .7 * no), a('chinRaiser_B', .45 * no)

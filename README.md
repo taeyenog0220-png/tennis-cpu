@@ -87,7 +87,7 @@ There is no rain mode or snow mode. The amount that falls is one number; warmth 
 |---|---|
 | World | Sun from date, hour and latitude; air density, speed of sound and evaporation from warmth, humidity and altitude; balances of water, snow and ice on the court; wind that grows with height, is sheltered by the stands and has turbulent gusts |
 | Players | 21 point masses and 23 rigid links (racket included) at 600 steps per second, links solved exactly. A controller only applies forces: muscles, swing forces and a ground reaction inside the friction cone. Shoes grip less on water, ice, snow and sand. Knees, elbows and the trunk have limits, solved together with the links; `src/joints.py` counts every violation |
-| Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. Hips turn before shoulders, the turn is let go late, the empty hand opens to the other side and trails the arm; a forehand is chosen only if there is time to step away from the ball. `src/motion.py` compares 27 numbers of the movement with published measurements and with match videos of professionals. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
+| Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. Before a stroke the player rehearses it: copies of the body try different ways of swinging (when to start, how far to take the racket back, where to stand), each computed with the full physics, and the one that hits with the least strain is played (`rehearse` in `src/native/body.h`). Hips turn before shoulders, the turn is let go late, the empty hand opens to the other side and trails the arm; a forehand is chosen only if there is time to step away from the ball. `src/motion.py` compares 27 numbers of the movement with published measurements and with match videos of professionals. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
 | Muscles under the skin | 31 on each side of the body: they thicken when they shorten and keep their volume, tighten with effort, and their tendons show only under load |
 | Inside the players | Work, breath, heart, tiredness and glare change speed, posture and accuracy, and move the face: straining, panting, blinking, squinting, joy and disappointment |
 | Ball | Drag and lift from spin and speed in the air of the moment; the bounce depends on speed, warmth, inner pressure, water and snow; the felt soaks up water; off-centre hits lose speed |
@@ -127,7 +127,7 @@ The bodies of the players are a scanned human mesh, driven by the bones of the s
 
 ## Measured
 
-With the present players: 56 s of play at 1280x720 ran at 32.5 pictures per second, slowest second 32.3, none below 30. The longer runs below were measured with the former players.
+With the present players: 56 s of play at 1280x720 ran at 32.5 pictures per second, slowest second 32.3, none below 30. With the rehearsed strokes of 30 December: 32.0 per second over 56 s, five seconds near the end below 30 (slowest 26.8). On a laptop still hot from other work it was 18 to 25, and the earlier version was just as slow then (24.8). The longer runs below were measured with the former players.
 
 
 Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
@@ -178,7 +178,8 @@ Live pictures from outside are not built yet. The round trip to servers in Seoul
 - A ball hardly bounces in deep snow, so serves there are nearly always aces.
 - The two close-ups start from the match's impact but are simulated separately.
 - No lets, no tie-breaks and no sets: a match goes to a number of games.
-- Three of 27 movement numbers miss the professionals: the racket head reaches 20.6 m/s in a forehand instead of 33, the elbow is almost straight (7 degrees instead of 20) when a serve is hit, and 19 % of forehands are hit with a nearly straight arm.
+- Three of 27 movement numbers miss the professionals: the racket head reaches 25.8 m/s in a forehand instead of 33 (a hard stroke in the laboratory), the elbow is almost straight (7 degrees instead of 20) when a serve is hit, and 14 % of forehands are hit with a nearly straight or wrapped arm. The racket still gains most of its speed in the last twentieth of a second. Points last 2.4 to 2.9 strokes, on the professional tour about 3.2.
+- The films in this folder were made before the players learned to rehearse their strokes: they show the older, slower swing and the narrower stance.
 
 **Speed**
 

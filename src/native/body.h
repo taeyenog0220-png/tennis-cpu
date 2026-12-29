@@ -17,6 +17,7 @@ struct Body {
   double sw, sT, side, serve; V c, a, l, n, u; double toss, tT; V tc, tu; double has_treq; V tdob, treq; double mu[2];      // friction under each shoe
   V wind; double rho, turn, tire;                                          // air around the body
   double habit, has_reach; V reach;                                        // what the hands do between the points; a place the free hand goes to
+  double hipgo, viaT, viaA, viaF, viaY, viaL; V pivot;                     // the forward swing chosen in rehearsal (see Trial): when the hips go, the turning point of the racket
 };
 static constexpr int BONE[NB][2] = {{PEL, HPL}, {PEL, HPR}, {HPL, HPR}, {NCK, SHL}, {NCK, SHR}, {SHL, SHR}, {PEL, NCK}, {HPL, KNL}, {HPR, KNR}, {KNL, ANL}, {KNR, ANR}, {ANL, TOL}, {ANR, TOR}, {NCK, HED}, {SHL, ELL}, {SHR, ELR}, {ELL, WRL}, {ELR, WRR}, {WRR, GRP}, {WRL, HDL}, {GRP, TIP}, {GRP, SID}, {TIP, SID}};
 static inline double dot(d3 a, d3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
@@ -340,6 +341,15 @@ struct Stops {
 
 
 
+static inline d3 yaw(d3 v, double c, double n) { return d3{c * v.x + n * v.z, v.y, c * v.z - n * v.x}; }
+// The racket head comes round the trunk. Where it has to be viaT before the hit: turned back by viaA about the player, lower by viaY, the shaft trailing
+// the hand by viaL, with the share viaF of its final speed.
+static inline void via(const Body &s, d3 *P, d3 *W) {
+  d3 a = s.a, l = s.l, u = s.u, r = (d3)s.c - (d3)s.pivot; r.y = 0; const double sg = r.z * u.x - r.x * u.z > 0 ? -1. : 1.;
+  double c = cos(s.viaA), n = sg * sin(s.viaA), c2 = cos(s.viaA + s.viaL), n2 = sg * sin(s.viaA + s.viaL);
+  d3 q = (d3)s.pivot + yaw(r, c, n), w = yaw(u, c, n) * s.viaF; q.y = s.c.a[1] - s.viaY; a = yaw(a, c2, n2); l = yaw(l, c2, n2);
+  P[0] = q - a * HEAD_C; P[1] = P[0] + a * .615; P[2] = q + l * .125; W[0] = w * .45; W[1] = W[0] + (w - W[0]) * (.615 / HEAD_C); W[2] = w;
+}
 static void step(Body &s, double dt) {
   const d3 UP = {0, 1, 0}, O = {0, 0, 0}; const double k = s.k, H = s.turn, fresh = 1 - s.tire; d3 x[NP], v[NP], F[NP], A[NP]; for (int i = 0; i < NP; i++) x[i] = s.x[i], v[i] = s.v[i], F[i] = A[i] = O; const double *m = s.m; auto X = [](d3 a, d3 b) { return dot(a, b); };
   s.t_mode += dt; d3 pv = (v[PEL] * 2. + v[HPL] + v[HPR]) / 4., com = (x[HPL] + x[HPR]) * .5; const bool sw = s.sw > 0;
@@ -354,10 +364,10 @@ static void step(Body &s, double dt) {
     auto pick = [&](double a, double b, double c) { return mode == PREP ? a : mode == SWING ? b : c; }; double hip;
     // The turn is stored and let go late, the hips before the shoulders: professionals reach the fastest turn of the hips 75 ms and of the shoulders
     // 57 ms before the ball is struck, after hips turned back by 83 and shoulders by 106 degrees (Landlinger et al. 2010).
-    const bool go = s.sT < HIPGO, go2 = s.sT < HIPGO - .035;
+    const double hg = s.hipgo > 0 ? s.hipgo : HIPGO; const bool go = s.sT < hg, go2 = s.sT < hg - .048;
     if (serve) hip = pick(-1.30, -.35, .15), tw = pick(-.45, .45, .5);
     else if (q > 0) hip = pick(-1.45, go ? .08 : -1.45, .25), tw = pick(-.46, go2 ? .42 : -.46, .50);
-    else hip = pick(1.25, go ? .55 : 1.25, .3), tw = pick(.45, go2 ? (two ? 0. : .20) : .45, two ? -.45 : -.25);
+    else hip = pick(1.25, go ? .55 : 1.25, .3), tw = pick(.30, go2 ? (two ? 0. : .20) : .30, two ? -.45 : -.25);
     hip *= H; tw *= H; face = s.net_yaw + hip;
     if (mode == PREP && dist > 1.3 && spd > 2.) {
       face = atan2(vdes.x, vdes.z); const double side = (q > 0 ? -1. : 1.) * H, away = wrap(face - s.net_yaw);
@@ -372,9 +382,9 @@ static void step(Body &s, double dt) {
   const d3 f = yawdir(s.psi), r = rightof(f, H), fc = yawdir(s.psi + s.chi), rc = rightof(fc, H);
   // feet: gait clock, ground contact, swing leg
   const double run = fmin(spd / 5.5, 1.); const bool near = dist < .16 && spd < .5; const bool load = serve && mode == PREP && s.toss > 0 && s.tT < -.22;      // the ball is up: the rear foot closes up to the front one
-  double wide = (mode == IDLE && s.habit == 6 ? .30 : mode == IDLE || mode == WIN ? .13 : mode == SERVE_WAIT ? .30 : sw && !serve ? .33 : .36) * k * (1 - run) + .075 * run; if (serve) wide = mode == PREP ? (load ? .13 : .30) : .2;      // before a stroke the feet stand well outside the shoulders
+  double wide = (mode == IDLE && s.habit == 6 ? .30 : mode == IDLE || mode == WIN ? .13 : mode == SERVE_WAIT ? .30 : sw && !serve ? .36 : .43) * k * (1 - run) + .075 * run; if (serve) wide = mode == PREP ? (load ? .13 : .30) : .2;      // before a stroke the feet stand well outside the shoulders
   d3 home[2]; double err = 0; for (int i = 0; i < 2; i++) { home[i] = com + r * ((i ? 1. : -1.) * wide) + f * .02; if (serve && mode == PREP && s.has_pin[0] > 0) home[i] = (d3)s.pin[0] - f * (s.foot * .6) + r * (i ? 2 * wide : 0.); err = fmax(err, hypot(x[TOL + i].x - f.x * s.foot * .6 - home[i].x, x[TOL + i].z - f.z * s.foot * .6 - home[i].z)); }
-  bool want = !near || err > (near ? (mode == SERVE_WAIT || s.habit == 6 ? .10 : .2) : .1); if (mode == SWING && sw && (serve || spd < 1.2)) want = false; const bool leap = serve && (mode == SWING || mode == FOLLOW) && s.t_mode < .7;
+  bool want = !near || err > (near ? (mode == SERVE_WAIT || s.habit == 6 ? .10 : mode == READY ? .13 : .2) : .1); if (mode == SWING && sw && (serve || spd < 1.2)) want = false; const bool leap = serve && (mode == SWING || mode == FOLLOW) && s.t_mode < .7;
   if (s.jump > 0 || (leap && (s.air > 0 || com.y < (s.leg + s.ankh) * .88))) want = false, s.moving = 0;
   if (serve && mode == PREP) want = load && s.sT > .30 && err > .12;
   if (want && !(s.moving > 0)) { s.moving = 1; s.phase = serve ? 0. : X(x[TOL] - home[0], d + vh * .2) < X(x[TOR] - home[1], d + vh * .2) ? .5 : 0.; }
@@ -444,7 +454,10 @@ static void step(Body &s, double dt) {
     const d3 T[3] = {g, g + a * .615, g + a * HEAD_C + sd * .125}; for (int i = 0; i < 3; i++) racc[i] = cl(wn * wn * (T[i] - x[idx[i]]) + 2 * .85 * wn * (bv - v[idx[i]]), 260);
   } else {
     double T = s.sT; if (T > -.02) {
-      double Te = fmax(T, .010), hand = serve ? .34 : .30; d3 a = s.a, u = s.u, c = s.c, vg = u * hand, vt = vg + (u - vg) * (.615 / HEAD_C), gt = c - a * HEAD_C; const d3 P[3] = {gt, gt + a * .615, c + (d3)s.l * .125}, W[3] = {vg, vt, u};
+      double Te = fmax(T, .010), hand = serve ? .34 : .30; d3 a = s.a, u = s.u, c = s.c, vg = u * hand, vt = vg + (u - vg) * (.615 / HEAD_C), gt = c - a * HEAD_C; d3 P[3] = {gt, gt + a * .615, c + (d3)s.l * .125}, W[3] = {vg, vt, u};
+      if (!serve && s.viaT > 0 && T > s.viaT + .008) {                       // first round the turning point behind the ball, then straight through it
+        via(s, P, W); Te = T - s.viaT; T = Te;
+      }
       for (int i = 0; i < 3; i++) { d3 p = x[idx[i]], w = v[idx[i]]; racc[i] = cl(T > .014 ? (6. * (P[i] - p) - 2. * (W[i] + 2. * w) * Te) / (Te * Te) : (W[i] - w) / .006, 3500);
         if (s.has_req > 0) s.dob[i] = cl((d3)s.dob[i] * .995 + .35 * ((d3)s.req[i] - (d3)s.got[i]), 3500); s.req[i] = racc[i]; racc[i] += (d3)s.dob[i]; } s.has_req = 1;      // the arm's inertia loads the racket, the muscles make up for it
     } else s.has_req = 0;
@@ -463,9 +476,9 @@ static void step(Body &s, double dt) {
     d3 g; if (s.has_reach > 0) g = s.reach, wn = 22.;
     else if (serve && mode == SWING) g = o - rc * .08 - UP * (.26 * k) + fc * .19;      // folds in front of the belly and stops the turn
     else if (mode == PREP && serve) g = s.toss > 0 ? o - rc * .10 + UP * (.52 * k) + fc * .20 : o - UP * (.42 * k) + fc * .40 - rc * .08;
-    else if (ps && sw && q > 0 && !serve) { g = mode == PREP ? o + fc * (.50 * k) - rc * .30 - UP * (.08 * k) : o - rc * (.64 * k) - UP * (.04 * k) + fc * .16; loose = true; if (mode == SWING) wn = 27.; }      // points at the ball, then opens wide to the other side: it stops the turn of the chest and keeps the balance
+    else if (ps && sw && q > 0 && !serve) { g = mode == PREP ? o + fc * (.52 * k) - rc * .32 + UP * (.02 * k) : o - rc * (.75 * k) + UP * (.05 * k) + fc * .20; loose = true; if (mode == SWING) wn = 27.; }      // points at the ball, then opens wide to the other side: it stops the turn of the chest and keeps the balance
     else if ((ps && sw && q < 0) || (mode == FOLLOW && q < 0 && two && s.t_mode < .45)) { if (two) g = x[GRP] + ra * .085, wn = 30.; else if (mode == PREP) g = x[GRP] + ra * .22, wn = 22.; else g = o - rc * .45 - fc * .30 - UP * (.22 * k); }
-    else if (mode == FOLLOW && q > 0 && !serve && s.t_mode <= .10) g = o - rc * (.64 * k) - UP * (.04 * k) + fc * .16, wn = 27., loose = true;
+    else if (mode == FOLLOW && q > 0 && !serve && s.t_mode <= .10) g = o - rc * (.75 * k) + UP * (.05 * k) + fc * .20, wn = 27., loose = true;
     else if (mode == FOLLOW && q > 0 && !serve) g = x[GRP] + ra * .16;      // catches the racket at the throat over the other shoulder
     else if (mode == FOLLOW) { g = q > 0 ? o - rc * .30 - UP * (.25 * k) + fc * .25 : o - rc * .42 - fc * .15 - UP * (.3 * k); if (serve) g = o - rc * .12 - UP * (.35 * k) + fc * .22; }
     else if (mode == WIN) g = o - rc * .34 + UP * (.42 * k) + fc * .10, wn = 11.;
@@ -513,6 +526,49 @@ static void step(Body &s, double dt) {
   for (int i = 0; i < NP; i++) { if (p[i].y < s.floor[i]) p[i].y = s.floor[i]; d3 vo = s.v[i], vn = (p[i] - x[i] - bias[i]) / dt; for (int j = 0; j < 3; j++) if (i == idx[j]) s.got[j] = (vn - vo) / dt; if (i == HDL) s.goth = (vn - vo) / dt; s.v[i] = vn * (1 - .15 * dt); s.x[i] = p[i]; }
   if (sw) s.sT -= dt; if (s.toss > 0) s.tT -= dt;
 }
+// A player knows his own body: while the ball is on its way he tries the stroke in his mind, with this very physics, and keeps the way of swinging that meets
+// the ball with the wanted face and speed, does not lock or wrap the arm and costs the least force.
+enum { Q_TSW, Q_VT, Q_VA, Q_VF, Q_VY, Q_VL, Q_HIP, Q_PHI, Q_GX, Q_GZ, Q_C, Q_U = Q_C + 3, Q_R = Q_U + 3, NQ = Q_R + 3 };
+struct Trial { double q[NQ], J, miss[9], sig, seed, n, flex, side, speed; V goal; };        // the best so far; miss: place, speed, face
+static void begin(Body &s, const double *want, const double *q) {
+  auto w = [&](int i) { return d3{want[3 * i], want[3 * i + 1], want[3 * i + 2]}; }; auto v = [&](int i) { return d3{q[i], q[i + 1], q[i + 2]}; };
+  d3 a = w(1), n = w(3); a = a * cos(q[Q_PHI]) + cross(n, a) * sin(q[Q_PHI]);
+  d3 r = v(Q_R); a = nrm(a + cross(r, a)); n = nrm(n + cross(r, n)); a = nrm(a - n * dot(a, n)); d3 l = cross(n, a);
+  d3 x0 = s.x[GRP], ra = nrm((d3)s.x[TIP] - x0); if (dot((d3)s.x[SID] - x0 - ra * HEAD_C, l) < 0) l = -l;                     // the two faces are equivalent
+  s.c = w(0) + v(Q_C); s.a = a; s.l = l; s.n = n; s.u = w(4) + v(Q_U); s.viaT = q[Q_VT]; s.viaA = q[Q_VA]; s.viaF = q[Q_VF]; s.viaY = q[Q_VY]; s.viaL = q[Q_VL]; s.hipgo = q[Q_HIP];
+  s.pivot = (d3)s.x[NCK] + (d3)s.v[NCK] * (.5 * s.sT); s.mode = SWING; s.t_mode = 0; s.has_req = 0; for (auto &d : s.dob) d = d3{0, 0, 0};
 }
+constexpr double EFF = 95; static inline double sqr(double x) { return x * x; }
+static double attempt(Body s, const double *want, const double *q, d3 goal, double dt, double *miss, double *note) {
+  s.goal = goal + d3{q[Q_GX], 0, q[Q_GZ]}; double effort = 0, low = 0; int n = 0; s.hipgo = q[Q_HIP];
+  while (s.sT > dt * .5) { if (s.mode == PREP && s.sT < q[Q_TSW]) begin(s, want, q); step(s, dt); if (s.mode == SWING) { d3 e{}; for (int i = 0; i < 3; i++) e += (d3)s.got[i]; e = e / 3.; effort += sqr(dot(e, e)); n++; d3 up = nrm((d3)s.x[NCK] - (d3)s.x[PEL]); low = fmax(low, acos(cl(up.y, -1., 1.)) * 180 / PI); } if (n > 400) break; }
+  auto w = [&](int i) { return d3{want[3 * i], want[3 * i + 1], want[3 * i + 2]}; };
+  d3 g = s.x[GRP], a = nrm((d3)s.x[TIP] - g), c = g + a * HEAD_C, l = nrm((d3)s.x[SID] - c - a * dot((d3)s.x[SID] - c, a)), f = cross(a, l), u = (d3)s.v[GRP] + ((d3)s.v[TIP] - (d3)s.v[GRP]) * (HEAD_C / .615);
+  if (dot(f, w(3)) < 0) f = -f; d3 dc = w(0) - c, du = w(4) - u, dr = cross(f, w(3)); for (int i = 0; i < 3; i++) miss[i] = dc[i], miss[3 + i] = du[i], miss[6 + i] = dr[i];
+  d3 sh = s.x[SHR], b1 = nrm((d3)s.x[ELR] - sh), b2 = nrm((d3)s.x[WRR] - (d3)s.x[ELR]), sl = nrm(sh - (d3)s.x[SHL]);
+  const double flex = acos(cl(dot(b1, b2), -1., 1.)) * 180 / PI, side = dot((d3)s.x[WRR] - sh, sl); auto sq = [](double x) { return x * x; }; const bool fh = s.side > 0;
+  note[0] = flex; note[1] = side; note[2] = len(u);
+  return dot(dc, dc) / sq(.02) + dot(du, du) / sq(1.) + dot(dr, dr) / sq(.05) + (fh ? sq(fmax(0., 32 - flex) / 5) + sq(fmax(0., .12 - side) / .04) : 0.) + sq(fmax(0., flex - 66) / 14) + sqrt(effort / fmax(1., n)) / sq(EFF) + (sq(q[Q_GX]) + sq(q[Q_GZ])) * 8 + sq((q[Q_HIP] - .190) / .025) + sq(fmax(0., low - 30) / 7);
+}
+static void rehearse(const Body &s, const double *want, Trial &t, double dt, int tries) {
+  static const double q0[] = {.30, .10, 1.2, .45, .12, .5, .185, 0, 0, 0}, dq[] = {.04, .02, .25, .10, .07, .25, .02, .14, .07, .07}, lo[] = {.16, .05, .3, .1, -.2, -.3, .09, -.8, -.4, -.4}, hi[] = {.46, .17, 2.2, .85, .5, 1.5, .28, .8, .4, .4};
+  unsigned long long z = (unsigned long long)t.seed; auto rnd = [&]() { double a = 0; for (int i = 0; i < 6; i++) z = z * 25214903917ull + 11 & (1ull << 48) - 1, a += (double)(z >> 16) / 4294967296.; return (a - 3) * 1.414; };
+  for (int k = 0; k < tries; k++) {
+    double q[NQ] = {}, miss[9], note[3]; const int m = (int)t.n++;
+    if (t.J > 1e8) { if (t.q[Q_TSW] > 0) memcpy(q, t.q, sizeof q); else { memcpy(q, q0, sizeof q0); if (m == 0) q[Q_VT] = 0, q[Q_TSW] = .28; } }        // the ball turned out to come otherwise: start from the stroke already in mind
+    else if (m < 4 || m % 7 == 0) { memcpy(q, q0, sizeof q0); if (m > 3) for (int i = 0; i < 10; i++) q[i] = cl(q[i] + dq[i] * 1.3 * rnd(), lo[i], hi[i]); q[Q_GX] = t.q[Q_GX]; q[Q_GZ] = t.q[Q_GZ]; if (m == 2) q[Q_VA] = .8, q[Q_VF] = .3; }
+    else {
+      memcpy(q, t.q, sizeof q); for (int i = 0; i < 9; i++) q[Q_C + i] += t.miss[i] * (.45 + .35 * fabs(rnd())); for (int i = 0; i < 3; i++) q[Q_C + i] = cl(q[Q_C + i], -.25, .25), q[Q_U + i] = cl(q[Q_U + i], -9., 9.), q[Q_R + i] = cl(q[Q_R + i], -.5, .5);
+      if (m % 3) for (int i = 0; i < 10; i++) if (rnd() > -.3) q[i] = cl(q[i] + dq[i] * t.sig * rnd(), lo[i], hi[i]); if (t.q[Q_VT] == 0) q[Q_VT] = 0;
+    }
+    double J = attempt(s, want, q, t.goal, dt, miss, note); if (!(J < 1e7)) J = 1e7;
+    if (J < t.J) { t.J = J; memcpy(t.q, q, sizeof q); memcpy(t.miss, miss, sizeof miss); t.flex = note[0]; t.side = note[1]; t.speed = note[2]; t.sig = fmin(1.6, t.sig * 1.25); } else t.sig = fmax(.15, t.sig * .94);
+  }
+  t.seed = (double)z;
+}
+}
+API int b_trial() { return sizeof(body::Trial) / 8; }
+API void b_rehearse(const body::Body *b, const double *want, body::Trial *t, double dt, int tries) { body::rehearse(*b, want, *t, dt, tries); }
+API void b_begin(body::Body *b, const double *want, const double *q) { body::begin(*b, want, q); }
 API int b_size() { return sizeof(body::Body) / 8; }
 API void b_step(body::Body *b, double dt) { body::step(*b, dt); }

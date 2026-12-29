@@ -61,7 +61,7 @@ class Scalp:
 
 AZ = np.array([0, 14, 28, 40, 50, 60, 70, 78, 86, 100, 112, 125, 145, 180.])
 #        forehead ....... temple ...... side burn    above the ear   behind it, neck
-HERS = [.0790, .0785, .0755, .0680, .0560, .0390, .0150, -.0040, .0060, .0200, .0000, -.0270, -.0460, -.0500]
+HERS = [.0780, .0775, .0745, .0665, .0530, .0340, .0060, -.0190, .0020, .0180, -.0080, -.0380, -.0540, -.0590]
 HIS = [.0800, .0815, .0830, .0760, .0600, .0400, .0120, -.0180, .0100, .0230, .0000, -.0330, -.0600, -.0680]
 
 
@@ -79,7 +79,7 @@ def seeds(s, fem, rng, n):
     p = s.put(MID + u * .09)
     h = line(p, fem)
     e = np.degrees(np.abs(np.arctan2(p[:, 0], p[:, 2] - MID[2])))
-    soft = 1 + 1.1 * fem * st(25, 45, e) * (1 - st(95, 115, e))             # the hair thins out towards the temples
+    soft = 1 + .35 * fem * st(25, 45, e) * (1 - st(95, 115, e))             # the hair thins out towards the temples
     ok = rng.random(len(p)) < st(-.0015, .0085 * soft, h) ** 1.4 * .93 + .07 * (h > .0085 * soft)
     return p[ok & (h > -.0015)][:n]
 
@@ -103,8 +103,8 @@ def tied(s, rng, m=31000, n=20):
     """every hair runs over the skull to the tie; further up lie the hairs that started further away"""
     p = seeds(s, True, rng, m)
     e = p[:0]
-    o = np.concatenate([seeds(s, True, rng, 9000) for _ in range(3)])
-    e = o[(line(o, True) < .010)][:5200]                                    # closer together along the edge
+    o = np.concatenate([seeds(s, True, rng, 9000) for _ in range(9)])
+    e = o[(line(o, True) < .017)][:17000]                                    # closer together along the edge
     p = np.concatenate([p, e])
     m = len(p)
     lay, tone = rng.random(m), rng.normal(0, 1, (m, 3))
@@ -203,11 +203,12 @@ def shell(s, fem, full):
     h = line(p, fem)
     top = st(.045, .090, p[:, 1])
     if fem:
-        rise = .0026 + .0050 * top if full else .0013 + .0040 * top
+        rise = .0026 + .0050 * top if full else .0005 + .0040 * top
     else:
         rise = .0035 + .0125 * top if full else .0012 + .0050 * top
-    a = .001 if full else (.012 if fem else .0045)
-    p = s.put(p, -.0006 + (rise + .0006) * st(a, a + .016, h))
+    a = .001 if full else (.0105 if fem else .0045)
+    lo, w = (.0016, .034) if fem and not full else (.0006, .016)               # hers comes out from under the skin slowly: at the hairline one sees single hairs, not a cap
+    p = s.put(p, -lo + (rise + lo) * st(a, a + w, h))
     i, j = np.meshgrid(np.arange(ne - 1), np.arange(na), indexing='ij')
     i, j = i.ravel(), j.ravel()
     k = (j + 1) % na

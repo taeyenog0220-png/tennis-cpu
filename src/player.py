@@ -162,7 +162,35 @@ class Player:
         a = nrm(a - n * (a @ n))
         l = cross(n, a)                      # so that a x l = n
         cl, al, ll, nl, _ = s.racket()
+        old = s.swing['trial'] if s.swing and s.mode == 'prep' and s.swing['side'] == side and 'trial' in s.swing else None                 # the ball comes otherwise than thought: the stroke in mind is the first guess
+        s.via[:], s.hipgo = 0, 0
         s.swing = dict(T=T, T0=T, c=np.array(c), a=a, l=l, n=n, u=np.array(u), side=side, serve=serve, flip=None)
+        if old is not None and not serve:
+            old[NQ], old[-3:] = 1e9, s.goal
+            s.swing['trial'] = old
+
+    def rehearse(s, tries, dt):
+        """tries the coming stroke in the mind with the same physics (native/body.h Trial) and stands where the best attempt wants it"""
+        w = s.swing
+        want = np.concatenate([w[q] for q in 'calnu'])
+        t = w.get('trial')
+        if t is None:
+            t = w['trial'] = np.zeros(TRIAL)
+            t[NQ], t[NQ + 10], t[NQ + 11] = 1e9, 1., 1234567. + 1e4 * abs(w['c'][0])
+            t[-3:] = s.goal
+        s.sw, s.sT, s.sside, s.sserve = 1, w['T'], w['side'], 0
+        engine.quick().b_rehearse(C.c_void_p(s.buf.ctypes.data), C.c_void_p(want.ctypes.data), C.c_void_p(t.ctypes.data), C.c_double(dt), tries)
+        s.hipgo = t[6]
+        s.goal = t[-3:] + [t[8], 0., t[9]]
+
+    def begin(s):
+        """the forward swing starts, the way it was rehearsed"""
+        w = s.swing
+        want = np.concatenate([w[q] for q in 'calnu'])
+        s.sT = w['T']
+        engine.quick().b_begin(C.c_void_p(s.buf.ctypes.data), C.c_void_p(want.ctypes.data), C.c_void_p(w['trial'].ctypes.data))
+        for i, q in enumerate('calnu'):
+            w[q] = s.scal[3 * i:3 * i + 3].copy()
 
     # ---- one substep -------------------------------------------------------------------------
     def step(s, dt):
@@ -199,7 +227,7 @@ MODES = ('ready', 'prep', 'swing', 'follow', 'win', 'idle', 'serve_wait')
 LAYOUT = [(n, 1) for n in 'fz net_yaw k two vmax leg thigh shank uarm farm hand hs hh ankh foot mt'.split()] + [('m', NP), ('floor', NP), ('L', 23), ('x', (NP, 3)), ('v', (NP, 3)),
           ('lean', 3), ('goal', 3), ('pinv', 6), ('has_pin', 2), ('stance', 2), ('swT', 2)] + [(n, 1) for n in 'psi psid chi chid phase moving goal_t face crouch jump t_mode air modei'.split()] + [
           ('lookv', 3), ('has_look', 1), ('req', 9), ('has_req', 1), ('dob', 9), ('got', 9), ('goth', 3), ('sw', 1), ('sT', 1), ('sside', 1), ('sserve', 1), ('scal', 15),
-          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1), ('habit', 1), ('has_reach', 1), ('reach', 3)]
+          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1), ('habit', 1), ('has_reach', 1), ('reach', 3), ('hipgo', 1), ('via', 5), ('pivot', 3)]
 _o = 0
 for _n, _k in LAYOUT:
     if _k == 1:
@@ -210,4 +238,5 @@ for _n, _k in LAYOUT:
         setattr(Player, _n, property(lambda s, i=_o, j=_o + _m, k=_k: s.buf[i:j].reshape(k), lambda s, q, i=_o, j=_o + _m, k=_k: s.buf[i:j].reshape(k).__setitem__(slice(None), q)))
         _o += _m
 SIZE = _o
+NQ, TRIAL = 19, 19 + 1 + 9 + 6 + 3                       # struct Trial
 Player.mode = property(lambda s: MODES[int(s.modei)], lambda s, q: setattr(s, 'modei', MODES.index(q)))

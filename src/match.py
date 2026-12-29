@@ -239,7 +239,7 @@ class Match:
             s.ev('match', winner=winner)
 
     # ------------------------------------------------------------------ decisions
-    def aim(s, i, contact, kind=None, dirx=None):
+    def aim(s, i, contact, kind=None, dirx=None, sd=1):
         """choose landing target, pace and spin"""
         r = s.rng
         me, op = s.P[i], s.P[1 - i]
@@ -248,13 +248,18 @@ class Match:
         if dirx is not None:
             tx, depth = dirx * 3.1, 9.3
         else:
-            attack = min(.80, .10 + .08 * s.rally)                  # a rally is built up: the first balls go deep and safe
+            attack = min(.70, .06 + .06 * s.rally)                  # a rally is built up: the first balls go deep and safe
             if r.random() < attack:
                 tx = -math.copysign(r.uniform(2.0, 3.5), ox if abs(ox) > .5 else r.uniform(-1, 1))
             else:
                 tx = r.uniform(-2.4, 2.4)
             depth = r.uniform(7.8, 10.7)
-        pace = r.uniform(23.5, 29.5) + min(s.rally, 6) * .5
+        # averages of the ATP tour in 2024: forehand 73 mph with 2708 turns a minute, backhand 66 mph with 1977; a woman's ball is some 7 % slower
+        pace = r.gauss(32.0, 2.2) if sd > 0 else r.gauss(29.2, 2.0)
+        if i == 1:
+            pace *= .93
+        if s.humans[0] is not None or s.humans[1] is not None:         # people need a ball they can get to
+            pace *= .86
         back = abs(contact[2]) - B.HALF_L
         if back > 1.:
             pace -= .8 * back
@@ -262,7 +267,7 @@ class Match:
             pace += 2.
         if contact[1] < .55:
             pace -= 4.
-        spin = r.uniform(200, 325) * (1. if contact[1] < 1.5 else .5)
+        spin = max(120., r.gauss(284, 35) if sd > 0 else r.gauss(207, 30)) * (1. if contact[1] < 1.5 else .5)
         if kind == 'slice':
             pace, spin = 19., -120.
         if kind == 'flat':
@@ -306,7 +311,7 @@ class Match:
             if p[1] > 1.75 * me.k:
                 continue
             for sd in (1, -1):
-                reach = .92 if sd > 0 else (.62 if me.two else .72)
+                reach = .85 if sd > 0 else (.62 if me.two else .72)
                 drop = max(0, p[1] - 1.25) * .25
                 P = np.array([p[0], 0, p[2]]) - r * sd * (reach - drop) * me.k - f * (.30 if sd > 0 else .42) * me.k
                 e = P - com
@@ -329,7 +334,7 @@ class Match:
         w = s._spin_at(t)
         if not human:
             kind = s.choose(i, p, sd, late, volley)
-        tgt, pace, spin = s.aim(i, p, 'volley' if volley and p[1] < 1.6 and kind is None else kind, dirx)
+        tgt, pace, spin = s.aim(i, p, 'volley' if volley and p[1] < 1.6 and kind is None else kind, dirx, sd)
         if late > .1:
             pace, spin = pace * .8, spin * .7
         vo, wo, pace = B.solve_shot(p, tgt, pace, spin)
@@ -378,8 +383,16 @@ class Match:
             c, *_ = me.racket()
             sp = np.linalg.norm(pl['u'])
             Tsw = min(.34, max(.19, 2.3 * np.linalg.norm(pl['p'] - c) / (sp + 1)))
+            w = me.swing
+            if T < .8 and s.k % 3 == 0:
+                me.rehearse(1, s.dt)
+            if w.get('trial') is not None and w['trial'][19] < 1e8:
+                Tsw = w['trial'][0]
+            far = np.linalg.norm(pl['p'] - me.x[NCK]) > 1.9
+            if w.get('trial') is not None and w['trial'][19] < 1e8:
+                far = np.linalg.norm(w['trial'][20:23]) > .9           # he knows from his attempts whether he will get there; a ball just out of reach is still tried
             if T < Tsw:
-                if np.linalg.norm(pl['p'] - me.x[NCK]) > 1.9:      # cannot reach it
+                if far:                                                # cannot reach it
                     s.plans[i] = None
                     me.set_mode('ready')
                     me.swing = None
@@ -392,6 +405,9 @@ class Match:
 
     def start_swing(s, me):
         sw = me.swing
+        if sw.get('trial') is not None and sw['trial'][19] < 1e8:
+            me.begin()
+            return
         if not sw.get('serve') and sw['c'][1] < 1.2*me.k:
             # Turning the shaft in the requested string plane preserves the shot.
             # Use that freedom when the planned grip would lock the elbow.
@@ -421,7 +437,7 @@ class Match:
         if s.rush[i] and s.humans[i] is None:
             me.go(max(-1.6, min(1.6, bx * .35)), me.side * 3.4)
             return
-        me.go(max(-1.2, min(1.2, bx * .22)), me.side * (B.HALF_L + 1.1))
+        me.go(max(-1.2, min(1.2, bx * .22)), me.side * (B.HALF_L + 1.7))      # a ball of tour speed is awaited well behind the line
 
     # ------------------------------------------------------------------ serve
     def serve_logic(s):
