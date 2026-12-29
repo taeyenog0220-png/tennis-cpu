@@ -212,6 +212,7 @@ class Wardrobe:
             if n == 'shirt':
                 slack = slack * (1 - sewn) + .004 * sewn + .30 * s.free
             engine.dll().c_leash(g.p, engine.Args()(slack))
+            engine.dll().c_wet(g.p, engine.Args()(np.zeros(len(y), F)), engine.Args()(s.rel[n]))      # dry until somebody sweats; the cloth knows how thick the limb below it really is
 
     def soak(s, sweat, maps=None):
         """tell the solver how wet each point of the cloth is: heavier, sticks to the true shape of the skin, peels off when pulled hard"""
@@ -366,6 +367,24 @@ def _normals(x, t):
 _KEEP = {}
 
 
+def covered(av, g):
+    """the skin points that lie below a garment. A point whose surroundings are covered is covered too: one forgotten point would stick out as a hole"""
+    if (id(av), g, 'cov') not in _KEEP:
+        v, j = np.asarray(av.bv, float), np.asarray(av.cov[g][0])
+        lo, hi = v[j].min(0) - .03, v[j].max(0) + .03
+        i = np.where(((v > lo) & (v < hi)).all(1))[0]
+        own = np.isin(i, j)
+        d = ((v[i, None] - v[None, i]) ** 2).sum(-1) if len(i) < 6000 else None
+        for _ in range(3):
+            if d is None:
+                share = np.concatenate([(lambda w: (w * own).sum(1) / w.sum(1))(((v[i[a:a + 1500], None] - v[None, i]) ** 2).sum(-1) < .028 ** 2) for a in range(0, len(i), 1500)])
+            else:
+                share = ((d < .028 ** 2) * own).sum(1) / (d < .028 ** 2).sum(1)
+            own |= share > .72
+        _KEEP[id(av), g, 'cov'] = np.union1d(j, i[own])
+    return _KEEP[id(av), g, 'cov']
+
+
 def layers(av, c0, c1, n0, p, p1, nn):
     """close to the camera cloth has a thickness: it cannot be folded sharper than that, and what lies below it stays below it,
     wherever the cloth has slid to. Returns both moments of the cloth, its normals, the skin and what is hidden completely"""
@@ -429,14 +448,15 @@ def layers(av, c0, c1, n0, p, p1, nn):
             own = np.clip(np.where(arm[j].max(1) < .5, 1., (c * arm[j]).sum(1) * 4 - .6), 0, 1).astype(F)
             q, q1, no = p[j] + (q - p[j]) * own[:, None], p1[j] + (q1 - p1[j]) * own[:, None], no & (own > .99)
         return q, q1, no
-    for g, (j, _, _) in av.cov.items():
+    for g in av.cov:
+        j = covered(av, g)
         if g == 'shorts':                                         # the leg just below the hem: when the thigh is lifted the cloth hangs over it
             y = av.gar[g][0][:, 1].min()
             j = np.union1d(j, np.where((av.bv[:, 1] < y + .06) & (av.bv[:, 1] > y - .10) & (av.bw[:, [B_THL, B_THR]].sum(1) > .3))[0])
         p[j], p1[j], hid['skin'][j] = cover(j, g, deep=.085) if g == 'shorts' else cover(j, g)      # a bent thigh pushes far into the wide leg of the shorts
     hid['skin'] &= ~((np.abs(av.bv[:, 0]) < .10) & (av.bv[:, 1] > av.x0[NCK, 1] - .13))      # the open collar lets one look in
     j = np.where(av.bw[:, [B_CHE] + ARM_L + ARM_R].sum(1) > .5)[0]        # armpits: near the edge of the sleeve, but below cloth when the arm is up
-    j = j[~np.isin(j, av.cov['shirt'][0])]
+    j = j[~np.isin(j, covered(av, 'shirt'))]
     p[j], p1[j], _ = cover(j, 'shirt', face=.25)
     return c0, c1, n0, p, p1, hid
 
