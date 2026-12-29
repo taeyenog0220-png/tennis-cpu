@@ -787,7 +787,8 @@ def main():
             nm = shots[si].name
             if nm not in gain:
                 gain[nm] = meter(R, expo)
-                json.dump(gain, open(WORK + '/meter.json', 'w'))
+                old = json.load(open(WORK + '/meter.json')) if os.path.exists(WORK + '/meter.json') else {}
+                json.dump({**old, **gain}, open(WORK + '/meter.json', 'w'))      # the other takes keep theirs
             expo *= gain[nm] * shots[si].kw.get('lift', 1.)
             img = R.finish(expo, frame=n, fade=(0, 0, 0, fade if full else 0), **({'k': A.clean} if A.clean else {}))
             if full:

@@ -5,6 +5,7 @@ particles + constraints of the players, cloth and net springs, hair strands, wav
 """
 import argparse
 import multiprocessing as mp
+import pickle
 import numpy as np
 import ball as B
 import highlight as H
@@ -44,7 +45,12 @@ def court(cv, cam):
 def frame(a):
     si, f = a
     s, T, (w, h) = G['shots'][si], G['T'], G['wh']
-    d = H._G['cv'] if H._G.get('cn') == s.name else H._cache(s)
+    if s.kind == 'match':                                         # cloth and water lie in files of LOT pictures each
+        d, fl = H._cache(s, f // H.LOT), f % H.LOT
+    else:
+        if H._G.get('cn') != s.name:
+            H._G['cn'], H._G['cv'] = s.name, pickle.load(open(H.WORK + f'/sim_{s.name}.pkl', 'rb'))
+        d, fl = H._G['cv'], f
     cv = Canvas(w, h, (7, 9, 16))
     t, u = s.times(f)[0], f / s.n
     if s.kind == 'match':
@@ -52,7 +58,7 @@ def frame(a):
         cam = Cam(c['eye'], c['at'], c['fov'], w, h)
         court(cv, cam)
         # wave field: every 8th grid line, height x 25
-        W = d['wave'][f].astype(float)[::8, ::8]
+        W = d['wave'][fl].astype(float)[::8, ::8]
         g = (np.arange(H.NW)[::8] + .5) * d['size'] / H.NW
         P = np.stack([np.broadcast_to(g + d['org'][0], W.shape), W * 25, np.broadcast_to((g + d['org'][1])[:, None], W.shape)], -1)
         hot = np.clip(np.abs(W) * 25 / .02, 0, 1)[..., None]
@@ -65,7 +71,7 @@ def frame(a):
         p, z = cam.proj(N.reshape(-1, 3))
         cv.points(p[z > .1], (190, 205, 240))
         for i in (0, 1):
-            pos, _, tail, guide = d['cloth'][f][0][i]
+            pos, _, tail, guide = d['cloth'][fl][0][i]
             if i == 0:                                            # he is computed in the mirror
                 pos, tail = {n: x * H.MIR for n, x in pos.items()}, guide
             for n, e in G['gar'][i].items():
@@ -84,7 +90,7 @@ def frame(a):
         p, z = cam.proj(b[None])
         if z[0] > .1:
             cv.points(p, (215, 255, 40), int(np.clip(cam.k * B.R / z[0], 2, 40)))
-        x = d['drops'][f][0]
+        x = d['drops'][fl][0]
     else:
         import macro
         pth, k = macro.rig(d, s)

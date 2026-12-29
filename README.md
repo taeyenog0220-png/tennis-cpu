@@ -4,7 +4,7 @@ A playable one-on-one 3D tennis simulator that ends with a highlight film of tha
 It is built on laws, not on scenes: a few dials (hour, clouds, rain, warmth, wind, ball, racket ...) go into one world, and flight, bounce, bodies, clothes, light and sound all follow from it.
 
 The physics, the renderers, the sound, the computer opponent and the film direction are written from scratch. Everything runs on the CPU.
-No GPU, engine, 3D/physics/rendering library, model, texture, photo, recording or keyframe is used. It uses only:
+No GPU, engine, 3D/physics/rendering library, recorded motion, sound recording or keyframe is used. The bodies and skins of the players come from free scanned and drawn models (see *Players and outside material*). Otherwise it uses only:
 
 - Python and its standard library, and numpy for arrays
 - C++ with AVX2, compiled on first use by the clang inside the `ziglang` pip package
@@ -13,7 +13,8 @@ No GPU, engine, 3D/physics/rendering library, model, texture, photo, recording o
 | File | Contents |
 |---|---|
 | `play.cmd` | the game |
-| `highlight.mp4` | the film: 1280x720, 30 fps, 600 frames, silent, no text |
+| `play_4k.mp4` | 30 seconds of play: two whole rallies seen from behind each player, 3840x2160, 30 fps, silent |
+| `highlight_4k.mp4` | 20 seconds with only the key moments of the match: nine cuts, 3840x2160, 30 fps, 600 frames, silent, no text |
 | `debug.mp4` | the same shots showing only the simulation: particles, springs, grids |
 | `build.ps1` | rebuilds both videos from source |
 | `photos/` | pictures taken in the photo mode of the game |
@@ -34,6 +35,8 @@ Rebuild the film and the debug video:
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
+
+That makes the film in 1280x720 (`highlight.mp4`). The two 4K films are made by `build.ps1 -FourK`; on the laptop below that takes about 35 hours (75 s per picture), so they were drawn by free computers of GitHub with the same source (`.github/workflows/film4k.yml`, see `cloud/README.md`).
 
 If the build is interrupted, add `-Resume` to continue from the last finished frame. `-Spp` sets the samples per pixel, `-Seed` chooses another match.
 
@@ -84,7 +87,7 @@ There is no rain mode or snow mode. The amount that falls is one number; warmth 
 |---|---|
 | World | Sun from date, hour and latitude; air density, speed of sound and evaporation from warmth, humidity and altitude; balances of water, snow and ice on the court; wind that grows with height, is sheltered by the stands and has turbulent gusts |
 | Players | 21 point masses and 23 rigid links (racket included) at 600 steps per second, links solved exactly. A controller only applies forces: muscles, swing forces and a ground reaction inside the friction cone. Shoes grip less on water, ice, snow and sand. Knees, elbows and the trunk have limits, solved together with the links; `src/joints.py` counts every violation |
-| Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
+| Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. Hips turn before shoulders, the turn is let go late, the empty hand opens to the other side and trails the arm; a forehand is chosen only if there is time to step away from the ball. `src/motion.py` compares 27 numbers of the movement with published measurements and with match videos of professionals. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
 | Muscles under the skin | 31 on each side of the body: they thicken when they shorten and keep their volume, tighten with effort, and their tendons show only under load |
 | Inside the players | Work, breath, heart, tiredness and glare change speed, posture and accuracy, and move the face: straining, panting, blinking, squinting, joy and disappointment |
 | Ball | Drag and lift from spin and speed in the air of the moment; the bounce depends on speed, warmth, inner pressure, water and snow; the felt soaks up water; off-centre hits lose speed |
@@ -97,6 +100,7 @@ There is no rain mode or snow mode. The amount that falls is one number; warmth 
 
 **Film: a path tracer (`src/native/film.h`)**
 
+- 4K pictures get 14 paths per pixel and more at edges and hair. Each picture is then cleaned with the two before and the two after it, moved along with the camera and left out where somebody moved. Shadows start from smoothed positions (Hanika 2021), so round skin shows no facets.
 - An 8-wide tree with AVX2 whose boxes move during the shutter time; refraction and reflection in drops, reflection in the wet court, soft shadows, depth of field from a thin lens, motion blur, light scattering in haze.
 - The sky is computed from scattering in air, ozone, dust and clouds, so sunrise, noon, sunset and night are the same law with another sun.
 - Samples are spread evenly inside each pixel; edges get about three times as many as flat areas, noisy tiles more. An own noise filter, bloom and a film curve follow.
@@ -119,11 +123,11 @@ The bodies of the players are a scanned human mesh, driven by the bones of the s
 | Body mesh, pose correctives, face shapes | Meta Momentum Human Rig (MHR) | Apache-2.0 |
 | Skin pictures and face shapes | Microsoft Rocketbox: Sports_Male_04, Sports_Male_02, Male_Adult_09, Sports_Female_01, Female_Adult_13 | MIT |
 
-`src/human.py` fits the mesh to the bones, `src/skin.py` paints it, `src/wrap.py` moves a downloaded character onto the same mesh. `highlight.mp4` was rendered before these players existed and still shows the former ones.
+`src/human.py` fits the mesh to the bones, `src/skin.py` paints it, `src/wrap.py` moves a downloaded character onto the same mesh.
 
 ## Measured
 
-With the new players: 45 s of play at 1280x720 ran at 32.4 pictures per second, slowest second 32.2. The longer runs below were measured with the former players.
+With the present players: 56 s of play at 1280x720 ran at 32.5 pictures per second, slowest second 32.3, none below 30. The longer runs below were measured with the former players.
 
 
 Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
@@ -143,7 +147,7 @@ Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
 
 ## Heavy computation outside this computer
 
-The slow part, measuring how light travels, can be done by free outside computers beforehand; the game then only reads the result, so the network does not delay a picture. This is prepared but **has not been run**: it needs a public GitHub repository of yours. The three steps are in `cloud/README.md`.
+The slow part, measuring how light travels, can be done by free outside computers beforehand; the game then only reads the result, so the network does not delay a picture. The steps are in `cloud/README.md`.
 Without it this computer measures the light itself. The files now in `build/` were measured here.
 Live pictures from outside are not built yet. The round trip to servers in Seoul was measured at 8 to 10 ms, less than the 28 ms it takes to draw a picture here, so it is possible in principle; see `NOTES.md`.
 
@@ -162,15 +166,15 @@ Live pictures from outside are not built yet. The round trip to servers in Seoul
 
 - Balance and trunk rotation get direct help from the controller. At contact, most of the error in racket face and speed is corrected, as a stand-in for the last adjustment of the wrist.
 - Muscles shape the skin and tire, but the joints are moved by forces, not by the muscles themselves. Fingers do not move one by one.
-- Cloth misses its own targets: in fast strokes it sinks up to 42 to 52 mm into the body, single threads of the mesh stretch by 150 to 318 % at the worst spot (the goal was 6 %), and sleeves flutter by 2 to 5 mm. At rest it is still within half a second.
-- One of 34,644 trunk samples passed its limit, by 0.4 degrees.
+- Cloth misses its own targets. Around six strokes of each player, 0.6 % (him) and 0.2 % (her) of the points of the clothes lie more than 2 mm inside the body, the deepest 29 and 43 mm, most of them in the closed armpit. The worst single thread stretches by 124 to 126 % on average (the goal was 6 %), and hems flutter by 2 to 3 mm. At rest it is still within half a second.
+- Of about 548,000 samples per joint in ten matches, 41 passed a limit: 37 of them the twist of the trunk in one backhand (at most 100 degrees, the limit is 60).
 - Nine of ten points end with a winner, far more than in real tennis.
-- Limbs do not collide with each other, so an arm can rarely pass through the body.
+- Body, limbs, head and racket are solid to each other. In the match of the films (20,342 moments) nothing lies deeper than 18 mm inside anything else, and no more than 0.02 % of the moments show more than 5 mm. Measure it with `python src/touch.py build/match.npz`. The two players and the furniture are not solid to each other.
 - Sweat, wet cloth and splashes are simplified laws with chosen constants.
 - A ball hardly bounces in deep snow, so serves there are nearly always aces.
 - The two close-ups start from the match's impact but are simulated separately.
 - No lets, no tie-breaks and no sets: a match goes to a number of games.
-- The movement laws rest on articles and measurements about professional players; no match footage was analysed.
+- Three of 27 movement numbers miss the professionals: the racket head reaches 20.6 m/s in a forehand instead of 33, the elbow is almost straight (7 degrees instead of 20) when a serve is hit, and 19 % of forehands are hit with a nearly straight arm.
 
 **Speed**
 

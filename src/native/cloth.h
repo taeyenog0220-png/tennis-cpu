@@ -159,11 +159,21 @@ struct Cloth {
       }
     }
     // Yarn lock-up. Only stretched links need extra sweeps.
-    for (int k = 0; k < 4; k++) for (auto &e : edge) {
-      int i = e.i, j = e.j; float3 r = p[j] - p[i]; float s = dot(r, r), l = e.l * 1.035f;
-      if (s > l*l) {
-        r *= (1 - l / sqrt(s)) / (im[i] + im[j]);
-        p[i] += im[i] * r; p[j] -= im[j] * r;
+    // Length and contact are solved in turn until both hold: yarn cannot be drawn out to let the cloth pass, nor the cloth pass to spare the yarn.
+    for (int k = 0; k < 24; k++) {
+      float worst = 0;
+      for (auto &e : edge) {
+        int i = e.i, j = e.j; float3 r = p[j] - p[i]; float s = dot(r, r), l = e.l * 1.035f;
+        if (s > l*l) {
+          float q = sqrt(s); worst = max(worst, q / e.l);
+          r *= (1 - l / q) / (im[i] + im[j]);
+          p[i] += im[i] * r; p[j] -= im[j] * r;
+        }
+      }
+      if (k >= 3 && worst < 1.08f) break;
+      for (int i = 0; i < n; i++) {
+        float d = dot(anchor[i] - p[i], normal[i]), g2 = dot(normal[i], normal[i]);
+        if (d > 0 && g2 > .3f && pin[i] < .5f) p[i] += normal[i] * (.7f * d / g2);           // in a closed armpit the two sides cancel: there the yarn decides
       }
     }
     for (int i = 0; i < n; i++) {

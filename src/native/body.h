@@ -175,7 +175,65 @@ struct Stops {
     if(e<0) g=-g,h=-h;
     push(i,j,k,g,-g-h,h,(fabs(e)-maxRoll)*sn);
   }
+  // Two solid things cannot be in the same place. Every solid point is a fixed mixture of point masses: q = sum c[i] p[id[i]]. The push acts along the
+  // line between the two nearest points, equal and opposite, so it neither moves nor turns the pair as a whole.
+  struct Mix { int n; int id[4]; double c[4]; };
+  struct Rod { Mix a, b; double ra, rb; };                                 // from a to b, tapering
+  struct Near { Rod u, v; bool ball; };                                    // ball: u is a point, u.a only
+  Near near_[160]; int nn=0;
+  inline d3 at(const Mix &m) const { d3 q{}; for(int i=0;i<m.n;i++) q+=p[m.id[i]]*m.c[i]; return q; }
+  static inline Mix one(int i) { return {1,{i},{1.}}; }
+  static inline void closest(d3 a,d3 u,d3 b,d3 v,double &h,double &t) {    // points a+u h and b+v t of two segments
+    d3 r=a-b; double A=dot(u,u), E=dot(v,v), F=dot(v,r), C=dot(u,r), B=dot(u,v), D=A*E-B*B;
+    h=A<1e-12?0.:D>1e-12?cl((B*F-C*E)/D,0.,1.):.5;
+    t=E<1e-12?0.:(B*h+F)/E;
+    if(t<0) t=0,h=A<1e-12?0.:cl(-C/A,0.,1.); else if(t>1) t=1,h=A<1e-12?0.:cl((B-C)/A,0.,1.);
+  }
+  inline double apart(const Near &q,double &h,double &t,d3 &n) const {
+    d3 a=at(q.u.a), b=at(q.v.a), u=q.ball?d3{}:at(q.u.b)-a, v=at(q.v.b)-b; closest(a,u,b,v,h,t);
+    d3 d=a+u*h-b-v*t; double l=len(d); n=d/(l+1e-12); return l-(q.u.ra+(q.u.rb-q.u.ra)*h)-(q.v.ra+(q.v.rb-q.v.ra)*t);
+  }
+  inline void solid(const Near &q) {
+    double h,t; d3 n; double gap=-apart(q,h,t,n); if(gap<=0) return;
+    double c[NP]={}; int id[16], m=0; auto add=[&](const Mix &k,double f) { for(int i=0;i<k.n;i++) { int j=0; while(j<m && id[j]!=k.id[i]) j++; if(j==m) id[m++]=k.id[i]; c[k.id[i]]+=f*k.c[i]; } };
+    add(q.u.a,1-h); if(!q.ball) add(q.u.b,h); add(q.v.a,t-1); add(q.v.b,-t);
+    double K=1e-15, closing=0; for(int i=0;i<m;i++) K+=c[id[i]]*c[id[i]]*w[id[i]], closing+=c[id[i]]*dot(n,dx(id[i]));
+    double inv=1./K; gap=fmin(gap,.012); double u=gap*inv, drift=u-cl(closing,0.,gap)*inv;
+    for(int i=0;i<m;i++) apply(id[i],n*c[id[i]],u,drift);
+    error=fmax(error,gap*gap*inv);
+  }
+  void gather(const Body &s) {                                             // what could touch during this step
+    const double k=s.k, S=1/.615, hc=HEAD_C*S; nn=0;
+    auto add=[&](const Rod &u,const Rod &v,bool ball,double reach) { Near q{u,v,ball}; double h,t; d3 n; if(nn<160 && apart(q,h,t,n)<reach) near_[nn++]=q; };
+    const Rod body[]={
+      {{2,{PEL,NCK},{1.02,-.02}},{2,{PEL,NCK},{.18,.82}},.112*k,.114*k},                                             // middle of the trunk and its two sides
+      {{2,{PEL,HPL},{.35,.65}},{3,{SHL,NCK,PEL},{.42,.33,.25}},.124*k,.114*k},
+      {{2,{PEL,HPR},{.35,.65}},{3,{SHR,NCK,PEL},{.42,.33,.25}},.124*k,.114*k},
+      {one(HED),{2,{HED,NCK},{.6,.4}},.092*k,.060*k},
+      {one(SHL),one(ELL),.052*k,.038*k}, {one(SHR),one(ELR),.052*k,.038*k},
+      {one(HPL),one(KNL),.106*k,.068*k}, {one(HPR),one(KNR),.106*k,.068*k},
+      {one(KNL),one(ANL),.066*k,.036*k}, {one(KNR),one(ANR),.066*k,.036*k},
+      {one(NCK),{2,{SHL,NCK},{.72,.28}},.060*k,.066*k}, {one(NCK),{2,{SHR,NCK},{.72,.28}},.060*k,.066*k}};                  // top of the shoulders
+    d3 c=p[GRP]+(p[TIP]-p[GRP])*hc;
+    if(len(c-(p[PEL]+p[NCK])*.5)<1.5*k) {
+      // the strings are a closed surface: five bars along the head, closer together than anything that could slip between them
+      static const double Q[5][3]={{0,.10,.613},{.062,.309,.591},{-.062,.309,.591},{.112,.375,.525},{-.112,.375,.525}};
+      for(auto &z:Q) {
+        double be=z[0]/.125; auto on=[&](double al) { al*=S; return Mix{3,{GRP,TIP,SID},{1-al-be*(1-hc),al-be*hc,be}}; };
+        const Rod bar{on(z[1]),on(z[2]),.014,.014};
+        for(const Rod &b:body) add(bar,b,false,.07);
+      }
+    }
+    for(int i=0;i<2;i++) add({one(WRL+i),one(i?GRP:HDL),.028*k,.030*k},body[3],false,.05), add({one(ELL+i),one(WRL+i),.040*k,.028*k},body[3],false,.05);
+    for(int i=0;i<2;i++) for(int j=6;j<8;j++) add({one(WRL+i),one(i?GRP:HDL),.030*k,.030*k},body[j],false,.05), add({one(ELL+i),one(WRL+i),.042*k,.030*k},body[j],false,.05);
+    add({one(ELL),one(WRL),.038*k,.028*k},{one(ELR),one(WRR),.038*k,.028*k},false,.04);
+    const Rod foot[2]={{one(ANL),one(TOL),.044*k,.042*k},{one(ANR),one(TOR),.044*k,.042*k}};
+    add(body[8],body[9],false,.04); add(foot[0],foot[1],false,.04); add(foot[0],body[9],false,.04); add(foot[1],body[8],false,.04);
+    add({one(KNL),{2,{KNL,HPL},{.65,.35}},.056*k,.062*k},{one(KNR),{2,{KNR,HPR},{.65,.35}},.056*k,.062*k},false,.04);
+  }
   void limits(Body &s,double dt) {
+    if(dt>0) gather(s);
+    for(int i=0;i<nn;i++) solid(near_[i]);
     double H=s.turn, L=len(p[NCK]-p[PEL]);
     d3 spine=(p[NCK]-p[PEL])/L, left=nrm(p[HPL]-p[HPR]), sl=nrm(p[SHL]-p[SHR]);
     d3 pf=nrm(cross(left,spine))*H, up=cross(pf,left)*H;

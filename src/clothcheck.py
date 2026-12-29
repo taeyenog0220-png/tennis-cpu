@@ -78,7 +78,7 @@ def surface(x, caps, trunk, bones):
         h = np.clip((d @ b) / (b @ b + 1e-12), 0, 1)
         gap = norm(d - h[:, None] * b) - (c[3] + h * (c[7] - c[3]))
         all_d = min(all_d, gap.min())
-        if bones[k] in (B_UAL, B_UAR, B_FAL, B_FAR):
+        if bones[k] in (B_UAL, B_UAR):
             gap[trunk] = np.inf
         m = gap < best
         best[m], idx[m] = gap[m], k
@@ -106,7 +106,7 @@ def play(w, T, p, hz, sub, start, frames, full, wet):
         for t in np.arange(.5, start + 1e-6, .5):
             sw.step(.5, T.pose(t, p), T.ball(t)[0])
         w.soak(sw)
-    bones = np.array([q[0] for q in av.P])
+    bones = w.bone
     mesh = {}
     for n, (v, tri) in av.gar.items():
         i, j, _, rim = _net(tri, len(v))
@@ -166,6 +166,7 @@ def play(w, T, p, hz, sub, start, frames, full, wet):
                 count += len(x)
                 edges += len(strain)
                 # Transport this skin point back by the SAME bone. Nearest-feature switches are not slip.
+                bone = np.maximum(bone, 0)                          # hands and racket have no bone of their own here
                 local = np.einsum('nji,nj->ni', A[bone], skin - tr[bone])
                 oldskin = np.einsum('nij,nj->ni', oldA[bone], local) + oldtr[bone]
                 velocity.append(30 * (x - old[n] - (skin - oldskin)))

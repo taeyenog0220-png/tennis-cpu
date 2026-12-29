@@ -6,7 +6,7 @@ from world import W
 import ctypes as C
 import engine
 from engine import F
-from player import NCK
+from player import NCK, WRL, WRR, HDL, GRP, TIP, SID
 from body import B_PEL, B_MID, B_THL, B_THR, B_NECK, B_CHE, B_FAL, B_FAR, B_HEAD, B_UAL, B_UAR, ARM_L, ARM_R, MIR, nz
 
 
@@ -61,6 +61,19 @@ class Garment:
         x, n = np.empty((s.n, 3), F), np.empty((s.n, 3), F)
         engine.quick().c_get(s.p, x.ctypes.data_as(C.c_void_p), n.ctypes.data_as(C.c_void_p))
         return x, n
+
+
+HANDS = ((WRL, HDL), (WRR, GRP))
+BARS = ((0, .10, .613), (.04, .295, .605), (-.04, .295, .605), (.08, .333, .567), (-.08, .333, .567), (.115, .39, .51), (-.115, .39, .51))
+
+
+def held(X, k):
+    """the solid things beyond the limbs that cloth can touch: both hands and the racket (n, 8). The bars of the racket face lie so close that no cloth fits between"""
+    a = nz(X[TIP] - X[GRP])
+    s = X[SID] - X[GRP]
+    s = nz(s - a * (s @ a))
+    rod = lambda p, q, r: (*p, r, *q, r)
+    return np.array([rod(X[i], X[j], .026 * k) for i, j in HANDS] + [rod(X[GRP] + a * u + s * o, X[GRP] + a * v + s * o, .0115) for o, u, v in BARS], F)
 
 
 THICK = {'shirt': .0085, 'shorts': .0075}
@@ -156,6 +169,12 @@ class Wardrobe:
                     pin = np.maximum(pin, .006 + .05 * seam)
             else:
                 pin = np.where(y > y.max() - .035, 1., 0.)
+            if n == 'shirt':                                          # below the arm the cloth belongs neither to the arm nor to the trunk: only touch and the length of its yarn hold it
+                root = av.x0[4:6]
+                q = np.minimum(*(np.sqrt((((v - r - (np.sign(r[0]) * .01 * k, -.13 * k, 0)) / (np.array([.085, .15, .14]) * k)) ** 2).sum(1)) for r in root))
+                s.free = np.clip((1.25 - q) / .6, 0, 1).astype(F)
+                s.free = s.free ** 2 * (3 - 2 * s.free)
+                pin = pin * (1 - .9 * s.free)
             s.g[n] = Garment(v, t, pin)
         s.rel = {}
         for n in s.g:                                         # the sewn edges are thicker and stand a little off
@@ -173,24 +192,25 @@ class Wardrobe:
         if 'shorts' in s.g:
             y = av.gar['shirt'][0][:, 1]
             s.hold['shirt'] *= .25 + .75 * np.clip((y - av.gar['shorts'][0][:, 1].max()) / .06, 0, 1)
-        s.infl = {n: np.zeros((len(av.P), 8), F) for n in s.g}
+        s.bone = np.array([q[0] for q in av.P] + [-1] * (len(HANDS) + len(BARS)))
+        s.infl = {n: np.zeros((len(s.bone), 8), F) for n in s.g}
         if 'shorts' in s.g:                                   # the shirt hangs over the shorts
             for i, pr in enumerate(av.P):
                 if pr[0] in (0, 10, 11):
                     s.infl['shirt'][i, [3, 7]] = .011 if av.fem else .012
         a = engine.Args()
         arm = av.gw['shirt'][:, [B_UAL, B_UAR]].sum(1)
-        engine.dll().c_part(s.g['shirt'].p, a(arm < .12, np.int32), len(av.P), a([pr[0] in (B_UAL, B_UAR, B_FAL, B_FAR) for pr in av.P], np.int32))
+        engine.dll().c_part(s.g['shirt'].p, a(arm < .12, np.int32), len(s.bone), a(np.isin(s.bone, (B_UAL, B_UAR)), np.int32))
         if 'shorts' in s.g:                                   # the waistband lies below the shirt: a hand on the hip rests on the shirt, it does not catch the band
             hi = av.gar['shorts'][0][:, 1] > hy - .03
-            engine.dll().c_part(s.g['shorts'].p, a(hi, np.int32), len(av.P), a([pr[0] in (B_UAL, B_UAR, B_FAL, B_FAR) for pr in av.P], np.int32))
+            engine.dll().c_part(s.g['shorts'].p, a(hi, np.int32), len(s.bone), a(np.isin(s.bone, (B_UAL, B_UAR, B_FAL, B_FAR, -1)), np.int32))
         s.tail = Tail(k) if av.fem else Mane(av)
         for n, g in s.g.items():                              # seams and buttons keep a garment on its limb: it can slide, not come off
             y = av.gar[n][0][:, 1]
             ease = np.clip((y.max() - y) / (.40 if n == 'shirt' else .12), 0, 1)
             slack = .010 + (.034 if n == 'shirt' else .030) * ease ** 1.3
             if n == 'shirt':
-                slack = slack * (1 - sewn) + .004 * sewn
+                slack = slack * (1 - sewn) + .004 * sewn + .30 * s.free
             engine.dll().c_leash(g.p, engine.Args()(slack))
 
     def soak(s, sweat, maps=None):
@@ -222,7 +242,7 @@ class Wardrobe:
         s.axes = R
         for n, x in s.targets(A, t).items():
             s.g[n].reset(x)
-        s.last = s.av.proxies(A, t)
+        s.last = np.concatenate([s.av.proxies(A, t), held(X, s.av.pl.k)])
         if s.tail:
             s.tail.reset(R[B_HEAD], T[B_HEAD])
 
@@ -233,7 +253,7 @@ class Wardrobe:
         A, t, R, T = bones or s.av.bones(X, look, getattr(s, 'axes', None) if 0 < dt < .2 else None, dt)
         s.axes = R
         tg = s.targets(A, t)
-        new = s.av.proxies(A, t)
+        new = np.concatenate([s.av.proxies(A, t), held(X, s.av.pl.k)])
         go = [(g.run, tg[nm], s.last, new, s.infl[nm], dt, sub, THICK[nm], 3, .35, wind, 1., .10) for nm, g in s.g.items()]
         for r in [s.pool.submit(*q) for q in go] if s.pool else [q[0](*q[1:]) for q in go]:
             if s.pool:
