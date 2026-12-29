@@ -413,7 +413,10 @@ def layers(av, c0, c1, n0, p, p1, nn):
         I, W, D = nearest(q, x)
         h = ((q - (x[I] * W[..., None]).sum(1)) * nz((nc[I] * W[..., None]).sum(1))).sum(1) + gap
         edge = rim[I].any(1)
-        go = np.clip(h, 0, deep) * (~edge | (deep > .05) & (q[:, 1] > x[I[:, 0], 1] + .002)) * ((nc[I[:, 0]] * m).sum(1) > face)
+        a, b, k = _KEEP[id(av), g][:3]
+        near = I[np.arange(len(q)), np.argmax(rim[I], 1)]          # at the open edge: is it on the side where the cloth goes on? (not "is it higher": a lifted leg lies flat)
+        into = nz(np.stack([np.bincount(a, x[b, e], len(x)) for e in range(3)], 1)[near] / k[near, None] - x[near])
+        go = np.clip(h, 0, deep) * (~edge | (deep > .05) & (((q - x[near]) * into).sum(1) > -.004)) * ((nc[I[:, 0]] * m).sum(1) > face)
         d = (nz((nc[I] * W[..., None]).sum(1)) * go[:, None]).astype(F)
         return q - d, q1 - d, (_KEEP[id(av), g][4][I].min(1) > .045) & (D < .05)       # last: so deep below the cloth that nobody can see it
     if 'shorts' in c0:
