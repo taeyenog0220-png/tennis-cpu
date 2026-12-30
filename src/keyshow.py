@@ -132,7 +132,8 @@ class Overlay:
             f = round(min(1., since / .15) * 8) / 8
             q = (why, win, f)
             if q not in s.memo:
-                L = Layer(440, 92, 840, 200, u)
+                L = Layer(440, 84, 840, 204, u)
+                L.shape(box(L.x, L.y, 640, 144, 152, 54, 12), (12, 18, 30), .74 * f)       # the trees behind are as yellow as the letters
                 for dx, dy in ((1.5, 1.5), (-1, 1), (0, 2.4)):
                     L.write({'ace': 'ACE', 'winner': 'WINNER'}.get(why, why.upper()), 640 + dx, 128 + dy, 52, (0, 0, 0), .45 * f)
                 L.write({'ace': 'ACE', 'winner': 'WINNER'}.get(why, why.upper()), 640, 128, 52, WHITE, f)

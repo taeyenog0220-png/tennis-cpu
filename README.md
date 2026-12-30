@@ -14,6 +14,7 @@ No GPU, engine, 3D/physics/rendering library, recorded motion, sound recording o
 |---|---|
 | `play.cmd` | the game |
 | `play_4k.mp4` | 30 seconds of play: two whole rallies seen from behind each player, 3840x2160, 30 fps, silent |
+| `keyplay_4k.mp4` | 44 seconds of the game played by key presses against the computer, seen from the camera of the game, with the pressed keys and the score on screen: 3840x2160, 30 fps, silent |
 | `highlight_4k.mp4` | 20 seconds with only the key moments of the match: nine cuts, 3840x2160, 30 fps, 600 frames, silent, no text |
 | `debug.mp4` | the same shots showing only the simulation: particles, springs, grids |
 | `build.ps1` | rebuilds both videos from source |
@@ -149,6 +150,17 @@ That measurement is of an earlier version and match; the film build has not been
 
 **Light of the stadium** (once per picture size, already done): 38 s for 720 lines and 113 s for 1080 at 768 samples, 146 s for 1440 at 512.
 
+## A match played by written key presses
+
+`src/keyplay.py` plays a match against the computer from a file of key presses (`src/keys/match7.txt`: from, to, key). The keys are read 100 times a second and mean the same as in the game. The file was written by an AI (Claude) while playing: time stood still between two decisions, the positions and the path of the ball were read as numbers, and no key was pressed sooner than 0.2 s after the opponent's hit. Lost points were not replayed after the final start, but the film shows only the three points that were won of the five played by then.
+
+```
+python src/keyplay.py src/keys/match7.txt --seed 7 --until 112 --save build/match_keys.npz
+python src/highlight.py build/match_keys.npz keyplay_4k.mp4 --film game --size 3840x2160 --join --keys src/keys/match7.txt
+```
+
+The second line puts finished pieces together (`--piece` makes them, or the workflow `film4k` with `only = game:0-43` and `data = data-game`) and draws the keys and the score over them (`src/keyshow.py`). The 1335 pictures were drawn with 20 paths per pixel by the workflow in 3 h 51 min (44 pieces, 61 machine hours); joining them takes a few minutes on the laptop.
+
 ## Heavy computation outside this computer
 
 The slow part, measuring how light travels, can be done by free outside computers beforehand; the game then only reads the result, so the network does not delay a picture. The steps are in `cloud/README.md`.
@@ -178,8 +190,10 @@ Live pictures from outside are not built yet. The round trip to servers in Seoul
 - A ball hardly bounces in deep snow, so serves there are nearly always aces.
 - The two close-ups start from the match's impact but are simulated separately.
 - No lets, no tie-breaks and no sets: a match goes to a number of games.
-- Three of 27 movement numbers miss the professionals: the racket head reaches 25.8 m/s in a forehand instead of 33 (a hard stroke in the laboratory), the elbow is almost straight (7 degrees instead of 20) when a serve is hit, and 14 % of forehands are hit with a nearly straight or wrapped arm. The racket still gains most of its speed in the last twentieth of a second. Points last 2.4 to 2.9 strokes, on the professional tour about 3.2.
-- The films in this folder were made before the players learned to rehearse their strokes: they show the older, slower swing and the narrower stance.
+- Three of 27 movement numbers miss the professionals: the racket head reaches 25.8 m/s in a forehand instead of 33 (a hard stroke in the laboratory), the elbow is almost straight (7 degrees instead of 20) when a serve is hit, and 14 % of forehands are hit with a nearly straight or wrapped arm. The racket still gains most of its speed in the last twentieth of a second. Points now last 7.2 strokes between two computer players (84 points in 18 matches), on the professional tour about 3.2: since their feet no longer stick to the ground after braking, both reach nearly everything.
+- Players start slowly: 0.6 to 0.75 s for the first metre and 1.75 s for five metres sideways, slower than professionals.
+- The simple body used far from the camera, and in the game, can show skin through the shirt when an arm is thrown up in a serve. The detailed body of the 4K films does not.
+- `play_4k.mp4`, `highlight_4k.mp4`, `highlight.mp4` and `debug.mp4` were made before the players learned to rehearse their strokes: they show the older, slower swing and the narrower stance.
 
 **Speed**
 
