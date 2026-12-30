@@ -311,7 +311,24 @@ def play(T):
     return S
 
 
-FILMS = dict(reel=direct, play=play)
+def game(T):
+    """the points the person at the keyboard won (keyplay.py), in the order they were played, real time, seen from the camera of the game"""
+    S, hits = [], [e for e in T.ev if e['kind'] == 'hit' and e['serve']]
+    pts = [e for e in T.ev if e['kind'] == 'point' and e['winner'] == 0]
+
+    def tv(t, u):
+        b = T.btrack(t, .40)
+        eye = np.array([0, 5.5, -21.4])
+        return dict(eye=eye, at=np.array([1.22 * np.tanh(b[0] * .30 / 1.22), 1.0, -2.6]), fov=44, focus=17., lens=.012)
+    for i, e in enumerate(pts):
+        a = [h for h in hits if h['t'] < e['t']][-1]['t'] - 2.2
+        n = 15 * int(np.ceil((e['t'] + (1.9 if e is pts[-1] else .65) - a) * FPS / 15))
+        S.append(Shot(f'game{i + 1}', n, a + np.arange(n + 1) / FPS, tv, expo=1.05, warm=True))
+    light(T, S)
+    return S
+
+
+FILMS = dict(reel=direct, play=play, game=game)
 
 
 def light(T, S):
@@ -686,9 +703,14 @@ def join(A, shots):
     open(lst, 'w').write(''.join(f"file 'pieces/{A.film}_{k:03d}.mkv'\n" for k in range(len(sp))))
     rd = subprocess.Popen([imageio_ffmpeg.get_ffmpeg_exe(), '-loglevel', 'error', '-f', 'concat', '-i', lst, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
     pr = draw.writer(A.out, w, h, FPS)
+    if A.keys:
+        from keyshow import Overlay
+        show, at = Overlay(w, h, A.match, A.keys), np.concatenate([s.t[:-1] for s in shots])
     for n in range(N):
         b = rd.stdout.read(w * h * 3)
         assert len(b) == w * h * 3, f'picture {n} is missing'
+        if A.keys:
+            b = show.draw(np.frombuffer(b, np.uint8).reshape(h, w, 3).copy(), at[n]).tobytes()
         if n > N - 13:                                        # out into the dark at the very end
             b = (np.frombuffer(b, np.uint8) * (1 - (n - N + 13) / 13.)).astype(np.uint8).tobytes()
         pr.stdin.write(b)
@@ -714,6 +736,7 @@ def main():
     ap.add_argument('--film', default='reel', choices=list(FILMS))
     ap.add_argument('--piece', default='', help='i,j,..: trace only these pieces of PIECE pictures, clean each picture with its neighbours in time and store the pieces')
     ap.add_argument('--join', action='store_true', help='put the finished pieces together')
+    ap.add_argument('--keys', default='', help='with --join: draw the keys of this file and the score over the pictures (keyshow.py)')
     ap.add_argument('--clean', type=float, default=0, help='strength of the denoiser')
     ap.add_argument('--workers', type=int, default=4)
     ap.add_argument('--bounces', type=int, default=5)

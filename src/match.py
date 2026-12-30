@@ -280,6 +280,8 @@ class Match:
 
     STYLE = (dict(rush=.38, slice=.55, approach=.6), dict(rush=.06, slice=.14, approach=.2))      # serve and volley, sliced backhand / baseline drives
 
+    STRIDE = 3.5                                              # how far ahead a held move key puts the goal: nearer and the legs already brake for it
+
     def choose(s, i, p, sd, late, volley):
         """which stroke: habits of the player and what the ball allows"""
         r, st = s.rng, s.STYLE[i]
@@ -317,7 +319,7 @@ class Match:
                 e = P - com
                 e[1] = 0
                 d = math.sqrt(e @ e)
-                need = d / 5.6 + .22 + (.10 if d > .5 else 0)
+                need = max(.25, .04 + min(.55 * d, .42 + .33 * d))                    # measured: how long they really take to get there
                 if human and d > 4.2:
                     continue
                 c = abs(p[1] - 1.0) * .9 + max(0, need - t) * 14 + (.10 if sd < 0 else 0) + max(0, abs(p[2]) - 13.4) * .35 + d * .10
@@ -793,7 +795,7 @@ class Match:
                 mv = h.get('move', (0, 0))
                 if s.plans[i] is None:
                     c = (me.x[HPL] + me.x[HPR]) / 2
-                    me.go(c[0] + mv[0] * 1.6, me.side * max(1.2, (c[2] + mv[1] * 1.6) * me.side))
+                    me.go(c[0] + mv[0] * s.STRIDE, me.side * max(1.2, (c[2] + mv[1] * s.STRIDE) * me.side))
                     if h.get('hit') and s.last == 1 - i and s.react is None and s.t >= s.ask[i]:
                         s.ask[i] = s.t + .025
                         s.plan_receive(i, True, h.get('kind'), h.get('dirx', 0.))

@@ -390,14 +390,14 @@ static void step(Body &s, double dt) {
   if (want && !(s.moving > 0)) { s.moving = 1; s.phase = serve ? 0. : X(x[TOL] - home[0], d + vh * .2) < X(x[TOR] - home[1], d + vh * .2) ? .5 : 0.; }
   const double freq = 1.55 + .27 * fmin(spd, 6.5), duty = .60 - .25 * run;
   if (s.moving > 0) { s.phase = fmod(s.phase + dt * freq, 1.); if (!want && s.stance[0] > 0 && s.stance[1] > 0) s.moving = 0; }
-  const bool moving = s.moving > 0; int ncont = 0; const double h_lo = (s.leg + s.ankh) * .86, reach = (s.thigh + s.shank) * .992; bool ground[2] = {false, false};
+  const bool moving = s.moving > 0; int ncont = 0; const double h_lo = (s.leg + s.ankh) * .77, reach = (s.thigh + s.shank) * .992; bool ground[2] = {false, false};
   for (int i = 0; i < 2; i++) {
     const int HP = HPL + i, KN = KNL + i, AN = ANL + i, TO = TOL + i; const double ph = fmod(s.phase + .5 * i, 1.), sg = i ? 1. : -1.; const bool st = ph < duty || !moving; const double L = len(x[HP] - x[AN]);
     const bool kick = i == 1 && serve && mode == FOLLOW && s.t_mode < .40;      // the server lands on the front foot, the other leg swings up behind and keeps the balance
     if (kick && s.stance[1] > 0) s.stance[1] = 0, s.has_pin[1] = 0; if (kick) s.swT[1] = .20;
     if (s.stance[i] > 0) {
       if (serve && mode == PREP && !(i == 1 && moving)) {}                    // the server stands firm until the legs drive him up
-      else if (moving && !st && ((com.y > (s.leg + s.ankh) * .87 && pv.y > -1.4) || ncont + (i == 0 ? (s.stance[1] > 0) : 0) > 1)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = (1 - ph) / freq;
+      else if (moving && !st && ((com.y > (s.leg + s.ankh) * .78 && pv.y > -1.4) || ncont + (i == 0 ? (s.stance[1] > 0) : 0) > 1)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = (1 - ph) / freq;
       else if (L > reach && (x[HP].y > s.leg * .97 + s.ankh || moving)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = moving ? fmax((1 - ph) / freq, .16) : .16;
     } else {
       s.swT[i] -= dt; if ((x[TO].y <= .045 * k && v[TO].y <= .5 || x[AN].y <= .055 * k && v[AN].y <= .5) && !kick && (s.swT[i] < .06 || com.y < h_lo || s.air > .05)) s.stance[i] = 1, s.has_pin[i] = 1, s.pin[i] = x[TO]; else if (s.swT[i] <= 0) s.swT[i] = .03;

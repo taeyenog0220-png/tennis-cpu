@@ -1,10 +1,11 @@
-# The two 4K films: one computer simulates cloth and water, many trace the pieces. CPU only. The finished players and the recorded match come from the release "data".
+# The 4K films: one computer simulates cloth and water, many trace the pieces. CPU only. The finished players and the recorded match come from the release "data".
 name: film4k
 on:
   workflow_dispatch:
     inputs:
       spp: { description: 'light paths per pixel', default: '14' }
       only: { description: 'numbers of pieces like reel:0-19,play:0-29', default: 'reel:0-19,play:0-29' }
+      data: { description: 'release with the players, the match and the exposures', default: 'data' }
 permissions:
   contents: read
 env: { PYTHONWARNINGS: ignore, OPENBLAS_NUM_THREADS: '1' }
@@ -18,10 +19,10 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install numpy ziglang==0.17.1 imageio-ffmpeg
-      - run: mkdir -p build && gh release download data -D build
-        env: { GH_TOKEN: '${{ github.token }}' }
-      - run: python src/highlight.py build/match.npz x.mp4 --film reel --simonly
-      - run: python src/highlight.py build/match.npz x.mp4 --film play --simonly
+      - run: mkdir -p build && gh release download "$DATA" -D build
+        env: { GH_TOKEN: '${{ github.token }}', DATA: '${{ inputs.data }}' }
+      - run: for w in ${ONLY//,/ }; do python src/highlight.py build/match.npz x.mp4 --film "${w%%:*}" --simonly; done
+        env: { ONLY: '${{ inputs.only }}' }
       - id: plan
         env: { ONLY: '${{ inputs.only }}' }
         run: |
@@ -29,7 +30,7 @@ jobs:
           import sys, os, json; sys.path[:0] = ['src']
           import highlight as H
           T, o = H.Tape('build/match.npz'), []
-          lack = {s.name for f in H.FILMS for s in H.FILMS[f](T)} - set(json.load(open('build/meter.json')))
+          lack = {s.name for f in {w.split(':')[0] for w in os.environ['ONLY'].split(',')} for s in H.FILMS[f](T)} - set(json.load(open('build/meter.json')))
           assert not lack, f'no exposure for {lack}'
           for w in os.environ['ONLY'].split(','):
               f, r = w.split(':'); a, b = (r.split('-') * 2)[:2]; S = H.FILMS[f](T); P = H.spans(S)
@@ -51,8 +52,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - run: pip install numpy ziglang==0.17.1 imageio-ffmpeg
-      - run: mkdir -p build && gh release download data -D build
-        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: mkdir -p build && gh release download "$DATA" -D build
+        env: { GH_TOKEN: '${{ github.token }}', DATA: '${{ inputs.data }}' }
       - uses: actions/download-artifact@v4
         with: { name: sim, path: build }
       - run: find build -name 'sim_*.pkl' ! -name "sim_${TAKE}*" -delete
