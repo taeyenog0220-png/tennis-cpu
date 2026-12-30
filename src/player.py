@@ -227,7 +227,7 @@ MODES = ('ready', 'prep', 'swing', 'follow', 'win', 'idle', 'serve_wait')
 LAYOUT = [(n, 1) for n in 'fz net_yaw k two vmax leg thigh shank uarm farm hand hs hh ankh foot mt'.split()] + [('m', NP), ('floor', NP), ('L', 23), ('x', (NP, 3)), ('v', (NP, 3)),
           ('lean', 3), ('goal', 3), ('pinv', 6), ('has_pin', 2), ('stance', 2), ('swT', 2)] + [(n, 1) for n in 'psi psid chi chid phase moving goal_t face crouch jump t_mode air modei'.split()] + [
           ('lookv', 3), ('has_look', 1), ('req', 9), ('has_req', 1), ('dob', 9), ('got', 9), ('goth', 3), ('sw', 1), ('sT', 1), ('sside', 1), ('sserve', 1), ('scal', 15),
-          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1), ('habit', 1), ('has_reach', 1), ('reach', 3), ('hipgo', 1), ('via', 5), ('pivot', 3)]
+          ('has_toss', 1), ('tT', 1), ('tcu', 6), ('has_treq', 1), ('tdob', 3), ('treq', 3), ('mu', 2), ('wind', 3), ('rho', 1), ('turn', 1), ('tire', 1), ('habit', 1), ('has_reach', 1), ('reach', 3), ('hipgo', 1), ('via', 5), ('pivot', 3), ('brace', (5, 3)), ('push', 3)]
 _o = 0
 for _n, _k in LAYOUT:
     if _k == 1:

@@ -87,7 +87,7 @@ There is no rain mode or snow mode. The amount that falls is one number; warmth 
 | What | How |
 |---|---|
 | World | Sun from date, hour and latitude; air density, speed of sound and evaporation from warmth, humidity and altitude; balances of water, snow and ice on the court; wind that grows with height, is sheltered by the stands and has turbulent gusts |
-| Players | 21 point masses and 23 rigid links (racket included) at 600 steps per second, links solved exactly. A controller only applies forces: muscles, swing forces and a ground reaction inside the friction cone. Shoes grip less on water, ice, snow and sand. Knees, elbows and the trunk have limits, solved together with the links; `src/joints.py` counts every violation |
+| Players | 21 point masses and 23 rigid links (racket included) at 600 steps per second, links solved exactly. A controller only applies forces: muscles, swing forces and a ground reaction inside the friction cone. Shoes grip less on water, ice, snow and sand. A swinging leg turns the pelvis back, so the muscles of the trunk tighten against it beforehand; how much is learnt from the turn that was wanted and the turn that came (`brace` in `src/native/body.h`). They let go in the serve. The touch of a foot sets the rhythm of the steps. A leg that trails out straight cannot pass under the body, so the thigh is drawn forward and the knee folds before the foot swings through (`fold`). Knees, elbows and the trunk have limits, solved together with the links; `src/joints.py` counts every violation |
 | Swing | The wanted shot is solved backwards for racket position, speed and face angle at contact; feedback forces drive the racket there. No recorded motions. Before a stroke the player rehearses it: copies of the body try different ways of swinging (when to start, how far to take the racket back, where to stand), each computed with the full physics, and the one that hits with the least strain is played (`rehearse` in `src/native/body.h`). Hips turn before shoulders, the turn is let go late, the empty hand opens to the other side and trails the arm; a forehand is chosen only if there is time to step away from the ball. `src/motion.py` compares 27 numbers of the movement with published measurements and with match videos of professionals. The main player serves left-handed, plays a one-handed backhand and slices, and comes to the net |
 | Muscles under the skin | 31 on each side of the body: they thicken when they shorten and keep their volume, tighten with effort, and their tendons show only under load |
 | Inside the players | Work, breath, heart, tiredness and glare change speed, posture and accuracy, and move the face: straining, panting, blinking, squinting, joy and disappointment |
@@ -128,7 +128,7 @@ The bodies of the players are a scanned human mesh, driven by the bones of the s
 
 ## Measured
 
-With the present players: 56 s of play at 1280x720 ran at 32.5 pictures per second, slowest second 32.3, none below 30. With the rehearsed strokes of 30 December: 32.0 per second over 56 s, five seconds near the end below 30 (slowest 26.8). On a laptop still hot from other work it was 18 to 25, and the earlier version was just as slow then (24.8). The longer runs below were measured with the former players.
+With the present players: 56 s of play at 1280x720 ran at 32.5 pictures per second, slowest second 32.3, none below 30. With the rehearsed strokes of 30 December: 32.0 per second over 56 s, five seconds near the end below 30 (slowest 26.8). On a laptop still hot from other work it was 18 to 25, and the earlier version was just as slow then (24.8). With the steadier body (`brace`, `fold`) the picture rate has not been measured yet; the simulation alone costs about 2 % more than before (644 against 630 ms of one core per second of play, on a busy laptop). The longer runs below were measured with the former players.
 
 
 Laptop with an Intel i5-1240P (12 cores, 16 threads) and 16 GB RAM, plugged in.
@@ -180,6 +180,7 @@ Live pictures from outside are not built yet. The round trip to servers in Seoul
 
 **Physics**
 
+- The body still steps more often than athletes do (4.6 against 3.3 steps a second in motion capture of basketball defence from the free CMU database), turns the hips more (107 against 65 degrees a second between strokes) and runs with the feet a little too far behind (10.6 against 3.5 cm). About one forehand in ten is hit with an arm that is almost straight.
 - Balance and trunk rotation get direct help from the controller. At contact, most of the error in racket face and speed is corrected, as a stand-in for the last adjustment of the wrist.
 - Muscles shape the skin and tire, but the joints are moved by forces, not by the muscles themselves. Fingers do not move one by one.
 - Cloth misses its own targets. Around six strokes of each player, 0.6 % (him) and 0.2 % (her) of the points of the clothes lie more than 2 mm inside the body, the deepest 29 and 43 mm, most of them in the closed armpit. The worst single thread stretches by 124 to 126 % on average (the goal was 6 %), and hems flutter by 2 to 3 mm. At rest it is still within half a second.

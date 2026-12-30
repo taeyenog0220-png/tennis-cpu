@@ -506,6 +506,7 @@ class Match:
             if T < -.04:
                 sv.set_mode('follow')
                 sv.jump = 0.
+                sv.face = sv.net_yaw                     # the serve is over: from now on he faces the net again
                 s.plans[i] = None
                 if s.rush[i]:
                     s.recover(i)
@@ -683,7 +684,7 @@ class Match:
         if s.phase == 'serve' and s.stage == 0:              # the server plays with the ball
             return
         s.ev('bounce', pos=p.copy(), vel=v.copy(), w=s.bw.copy(), player=s.last)
-        if s.phase == 'over' or s.last is None:
+        if s.phase in ('over', 'refault') or s.last is None:      # after a fault the ball is dead: its next bounce is no ace
             return
         i = s.last
         s.bounces += 1

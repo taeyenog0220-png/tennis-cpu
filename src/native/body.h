@@ -18,7 +18,10 @@ struct Body {
   V wind; double rho, turn, tire;                                          // air around the body
   double habit, has_reach; V reach;                                        // what the hands do between the points; a place the free hand goes to
   double hipgo, viaT, viaA, viaF, viaY, viaL; V pivot;                     // the forward swing chosen in rehearsal (see Trial): when the hips go, the turning point of the racket
+  V brace[5];                                                              // what the trunk muscles add against the pull of the limbs (see step): hips, spine, shoulders, head, tuck of the pelvis
+  V push;                                                                  // the horizontal push of the legs: a muscle needs time to build up force
 };
+static constexpr int GIRD[4][2] = {{HPL, HPR}, {PEL, NCK}, {SHL, SHR}, {NCK, HED}};
 static constexpr int BONE[NB][2] = {{PEL, HPL}, {PEL, HPR}, {HPL, HPR}, {NCK, SHL}, {NCK, SHR}, {SHL, SHR}, {PEL, NCK}, {HPL, KNL}, {HPR, KNR}, {KNL, ANL}, {KNR, ANR}, {ANL, TOL}, {ANR, TOR}, {NCK, HED}, {SHL, ELL}, {SHR, ELR}, {ELL, WRL}, {ELR, WRR}, {WRR, GRP}, {WRL, HDL}, {GRP, TIP}, {GRP, SID}, {TIP, SID}};
 static inline double dot(d3 a, d3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
 static inline double len(d3 a) { return sqrt(dot(a, a)); }
@@ -27,6 +30,7 @@ static inline d3 cross(d3 a, d3 b) { return d3{a.y * b.z - a.z * b.y, a.z * b.x 
 static inline d3 yawdir(double p) { return d3{sin(p), 0, cos(p)}; }
 static inline d3 rightof(d3 f, double h) { return d3{-f.z * h, 0, f.x * h}; }                // the side of the racket: h = 1 right-handed, -1 left-handed
 static inline double wrap(double a) { a = fmod(a + PI, 2 * PI); return (a < 0 ? a + 2 * PI : a) - PI; }
+static inline double sqr(double x) { return x * x; }
 static inline double cl(double x, double a, double b) { return x < a ? a : x > b ? b : x; }
 static inline d3 cl(d3 x, double q) { return d3{cl(x.x, -q, q), cl(x.y, -q, q), cl(x.z, -q, q)}; }
 static inline d3 ik(d3 a, d3 c, double l1, double l2, d3 pole) { d3 d = c - a; double L = len(d) + 1e-9; d3 e = d / L; L = cl(L, (l1 + l2) * .29, (l1 + l2) * .995); double x = (l1 * l1 - l2 * l2 + L * L) / (2 * L), h = sqrt(fmax(l1 * l1 - x * x, 0.)); return a + e * x + nrm(pole - e * dot(pole, e)) * h; }
@@ -357,7 +361,7 @@ static void step(Body &s, double dt) {
   const int mode = (int)s.mode; const bool serve = sw && s.serve > 0; const double q = s.side; const bool two = s.two > 0;
   // where to go: velocity command limited by what friction can stop
   d3 d = (d3)s.goal - com; d.y = 0; double dist = len(d); d3 vh = {pv.x, 0, pv.z}; double spd = len(vh);
-  d3 vdes = d / (dist + 1e-6) * fmin(fmin(s.goal_t >= 0 ? s.vmax : 1.9, sqrt(2 * 5.0 * fmax(dist - .02, 0))), dist * 5);
+  d3 vdes = d / (dist + 1e-6) * fmin(fmin(s.goal_t >= 0 ? s.vmax : 1.9, sqrt(2 * 4. * fmax(dist - .02, 0))), dist * 3.5);
   // yaw and twist references
   double face = s.face, tw = 0;
   if ((mode == PREP || mode == SWING || mode == FOLLOW) && sw) {
@@ -380,27 +384,33 @@ static void step(Body &s, double dt) {
   }
   double w0 = mode == SWING || mode == FOLLOW ? (serve ? 15. : 21.) : 9.; s.psid += dt * (w0 * w0 * wrap(face - s.psi) - 2 * w0 * s.psid); s.psid = cl(s.psid, -14., 14.); s.psi += dt * s.psid; double wc = w0 * 1.3; s.chid += dt * (wc * wc * (tw - s.chi) - 2 * wc * s.chid); s.chi += dt * s.chid;
   const d3 f = yawdir(s.psi), r = rightof(f, H), fc = yawdir(s.psi + s.chi), rc = rightof(fc, H);
+  // how low he wants to stand; only a body that has sunk well below that is falling
+  const double run = fmin(spd / 5.5, 1.);
+  static const double cr[] = {.14, .08, .05, .03, .0, .02, .02}; double crouch = (cr[mode] + s.crouch) * k * (.75 + .25 * fresh); if (sw && !serve && s.jump <= 0) crouch += 0. * k * (1 - .5 * run);      // the stroke is driven from bent knees and hit out of them if (sw && (mode == PREP || mode == SWING) && !serve) crouch += fmax(0., 1.0 - s.c.a[1]) * .24;
+  double h = s.leg + s.ankh - crouch - (serve ? .035 * run : .035 * run + .07 * fmin(1., spd / 1.5));      // a runner sits lower than a standing man
   // feet: gait clock, ground contact, swing leg
-  const double run = fmin(spd / 5.5, 1.); const bool near = dist < .16 && spd < .5; const bool load = serve && mode == PREP && s.toss > 0 && s.tT < -.22;      // the ball is up: the rear foot closes up to the front one
+  const bool near = dist < .16 && spd < .5; const bool load = serve && mode == PREP && s.toss > 0 && s.tT < -.22;      // the ball is up: the rear foot closes up to the front one
   double wide = (mode == IDLE && s.habit == 6 ? .30 : mode == IDLE || mode == WIN ? .13 : mode == SERVE_WAIT ? .30 : sw && !serve ? .36 : .43) * k * (1 - run) + .075 * run; if (serve) wide = mode == PREP ? (load ? .13 : .30) : .2;      // before a stroke the feet stand well outside the shoulders
+  h = fmin(h, sqrt(sqr((s.thigh + s.shank) * .98) - sqr(fmax(0., wide - s.hh))) + s.ankh); const double h_lo = h * .86;      // the wider the feet, the lower the hips
   d3 home[2]; double err = 0; for (int i = 0; i < 2; i++) { home[i] = com + r * ((i ? 1. : -1.) * wide) + f * .02; if (serve && mode == PREP && s.has_pin[0] > 0) home[i] = (d3)s.pin[0] - f * (s.foot * .6) + r * (i ? 2 * wide : 0.); err = fmax(err, hypot(x[TOL + i].x - f.x * s.foot * .6 - home[i].x, x[TOL + i].z - f.z * s.foot * .6 - home[i].z)); }
   bool want = !near || err > (near ? (mode == SERVE_WAIT || s.habit == 6 ? .10 : mode == READY ? .13 : .2) : .1); if (mode == SWING && sw && (serve || spd < 1.2)) want = false; const bool leap = serve && (mode == SWING || mode == FOLLOW) && s.t_mode < .7;
   if (s.jump > 0 || (leap && (s.air > 0 || com.y < (s.leg + s.ankh) * .88))) want = false, s.moving = 0;
   if (serve && mode == PREP) want = load && s.sT > .30 && err > .12;
   if (want && !(s.moving > 0)) { s.moving = 1; s.phase = serve ? 0. : X(x[TOL] - home[0], d + vh * .2) < X(x[TOR] - home[1], d + vh * .2) ? .5 : 0.; }
-  const double freq = 1.55 + .27 * fmin(spd, 6.5), duty = .60 - .25 * run;
+  const double freq = 1.35 + .10 * fmin(spd, 6.5), duty = 0.56 - 0.24 * run;
   if (s.moving > 0) { s.phase = fmod(s.phase + dt * freq, 1.); if (!want && s.stance[0] > 0 && s.stance[1] > 0) s.moving = 0; }
-  const bool moving = s.moving > 0; int ncont = 0; const double h_lo = (s.leg + s.ankh) * .77, reach = (s.thigh + s.shank) * .992; bool ground[2] = {false, false};
+  const bool moving = s.moving > 0; int ncont = 0; const double reach = (s.thigh + s.shank) * .992; bool ground[2] = {false, false};
   for (int i = 0; i < 2; i++) {
-    const int HP = HPL + i, KN = KNL + i, AN = ANL + i, TO = TOL + i; const double ph = fmod(s.phase + .5 * i, 1.), sg = i ? 1. : -1.; const bool st = ph < duty || !moving; const double L = len(x[HP] - x[AN]);
+    const int HP = HPL + i, KN = KNL + i, AN = ANL + i, TO = TOL + i; const double ph = fmod(s.phase + .5 * i, 1.), sg = i ? 1. : -1.; const bool st = ph < duty || !moving; const double L = len(x[HP] - x[AN]); double fold = 0;
     const bool kick = i == 1 && serve && mode == FOLLOW && s.t_mode < .40;      // the server lands on the front foot, the other leg swings up behind and keeps the balance
     if (kick && s.stance[1] > 0) s.stance[1] = 0, s.has_pin[1] = 0; if (kick) s.swT[1] = .20;
     if (s.stance[i] > 0) {
       if (serve && mode == PREP && !(i == 1 && moving)) {}                    // the server stands firm until the legs drive him up
-      else if (moving && !st && ((com.y > (s.leg + s.ankh) * .78 && pv.y > -1.4) || ncont + (i == 0 ? (s.stance[1] > 0) : 0) > 1)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = (1 - ph) / freq;
-      else if (L > reach && (x[HP].y > s.leg * .97 + s.ankh || moving)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = moving ? fmax((1 - ph) / freq, .16) : .16;
+      else if (moving && !st && ((com.y > h * .875 && pv.y > -1.4) || ncont + (i == 0 ? (s.stance[1] > 0) : 0) > 1)) s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = (1 - ph) / freq;
+      else if (L > reach && X(x[HP] - x[AN], pv - v[AN]) > 0 && (x[HP].y > s.leg * .97 + s.ankh || moving)) { s.stance[i] = 0, s.has_pin[i] = 0, s.swT[i] = .16; if (moving) s.phase = fmod(1. + duty - .5 * i, 1.), s.swT[i] = (1 - duty) / freq; }      // a leg drawn out straight carries nothing: its step begins now
     } else {
-      s.swT[i] -= dt; if ((x[TO].y <= .045 * k && v[TO].y <= .5 || x[AN].y <= .055 * k && v[AN].y <= .5) && !kick && (s.swT[i] < .06 || com.y < h_lo || s.air > .05)) s.stance[i] = 1, s.has_pin[i] = 1, s.pin[i] = x[TO]; else if (s.swT[i] <= 0) s.swT[i] = .03;
+      s.swT[i] -= dt; if ((x[TO].y <= .045 * k && v[TO].y <= .5 || x[AN].y <= .055 * k && v[AN].y <= .5) && !kick && (L < reach * .985 || X(x[HP] - x[AN], pv - v[AN]) < 0) && (s.swT[i] < .06 || com.y < h_lo || s.air > .05 && s.swT[i] < .14)) { s.stance[i] = 1, s.has_pin[i] = 1, s.pin[i] = x[TO]; if (moving && !st) s.phase = fmod(1. - .5 * i, 1.); }      // the touch of the ground sets the rhythm: a foot that lands early begins its stance now and is not lifted again
+      else if (s.swT[i] <= 0) s.swT[i] = .03;
     }
     if (s.stance[i] > 0) {
       if (!(s.has_pin[i] > 0)) s.has_pin[i] = 1, s.pin[i] = d3{x[TO].x, .03 * k, x[TO].z}; s.pin[i].a[1] += (.03 * k - s.pin[i].a[1]) * .08; ncont++; ground[i] = true;
@@ -409,33 +419,42 @@ static void step(Body &s, double dt) {
       F[AN] += m[AN] * (1600. * (tgt - x[AN]) - 70. * v[AN]);
     } else {
       double T = fmax(s.swT[i], .02); if (com.y < h_lo) T = fmin(T, .06); d3 lead = vh * (duty / freq * .5) + (vh - vdes) * .06; double ll = len(lead); if (ll > .52 * k) lead *= .52 * k / ll;
-      d3 land = com + vh * T + r * (sg * wide) + lead; land.y = 0; land += UP * fmax(s.ankh - .025 * k, com.y - s.leg * .97); if (serve && mode == PREP) land = d3{home[i].x, s.ankh, home[i].z}; if (s.air > .04 && pv.y < 1. && !moving) T = fmin(T, .08);
+      d3 land = com + vh * T + r * (sg * wide) + lead; land.y = 0;
+      { const d3 hpT = x[HP] + d3{vh.x, 0, vh.z} * T; d3 g = land - hpT; const double dy = fmin(x[HP].y, h) - s.ankh, r2 = sqr(reach * .99) - dy * dy, gl = hypot(g.x, g.z), most = r2 > .01 ? sqrt(r2) : .1; if (gl > most) land = d3{hpT.x + g.x * most / gl, 0, hpT.z + g.z * most / gl}; }      // no further than the leg reaches from where the hips will be when it lands
+      land += UP * fmax(s.ankh - .025 * k, com.y - s.leg * .97); if (serve && mode == PREP) land = d3{home[i].x, s.ankh, home[i].z}; if (s.air > .04 && pv.y < 1. && !moving) T = fmin(T, .08);
       d3 a = fb(x[AN], v[AN], land, vh * .15 - UP * .4, fmax(T, .035)); double sT = (1 - duty) / freq, hc = (.10 + .30 * run) * k; if (T > sT * .45) a.y = fb(x[AN].y, v[AN].y, hc + s.ankh, 0., fmax(T - sT * .40, .03));
       if (s.air > .03 && (!moving || leap)) a = 420. * (x[HP] - UP * (s.leg * .97) + r * (sg * .06) - x[AN]) + 34. * (v[HP] - v[AN]);      // legs reach for the ground after a jump
-      if (kick) a = 300. * (x[HP] - yawdir(s.net_yaw) * (.62 * k) - UP * (.08 * k) - x[AN]) + 22. * (v[HP] - v[AN]);
-      a = cl(a, 420); A[AN] += a; d3 fd = nrm(f * (1 - .35 * run) + vh * .12); double p = -.25 - .55 * run * fmin(1., fmax(T / sT - .35, 0) * 1.5); d3 td = nrm(fd + UP * (x[AN].y > .14 ? p : -.36));
+      if (kick) a = 300. * (x[HP] - yawdir(s.net_yaw) * (.62 * k) - UP * (.22 * k) - x[AN]) + 26. * (v[HP] - v[AN]);
+      // A leg trailing out straight cannot pass under the body: its foot would have to go through the ground. The thigh is drawn forward and the knee folds first.
+      if (!serve && moving) { fold = cl((T / sT - .30) / .30, 0., 1.) * fmax(0., L - 0.8 * (s.thigh + s.shank)); a += (x[HP] - x[AN]) * (fold * 1500 / L); }
+      a = bound(a, serve ? 240. : 240.); A[AN] += a; d3 fd = nrm(f * (1 - .35 * run) + vh * .12); double p = -.25 - .55 * run * fmin(1., fmax(T / sT - .35, 0) * 1.5); d3 td = nrm(fd + UP * (x[AN].y > .14 ? p : -.36));
       A[TO] += a + 1200. * (x[AN] + td * s.foot - x[TO]) + 55. * (v[AN] - v[TO]); if (x[TO].y < .028 * k) F[TO].y += m[TO] * (4000 * (.028 * k - x[TO].y) - 60 * v[TO].y);
     }
-    d3 kp = ik(x[HP], x[AN], s.thigh, s.shank, nrm(f + r * (sg * .20)) + flat(x[TO]-x[AN],UP)*.50); A[KN] += 700. * (kp - x[KN]) + 40. * ((v[HP] + v[AN]) * .5 - v[KN]);
+    d3 kp = ik(x[HP], x[AN] + (x[HP] - x[AN]) * (fold / L), s.thigh, s.shank, nrm(f + r * (sg * .20)) + flat(x[TO]-x[AN],UP)*.50); A[KN] += (fold > 0 ? 1500 : 700.) * (kp - x[KN]) + 40. * ((v[HP] + v[AN]) * .5 - v[KN]);
   }
   // body support through planted legs (ground reaction: unilateral, inside the friction cone)
-  static const double cr[] = {.10, .08, .05, .03, .0, .02, .02}; double crouch = (cr[mode] + s.crouch) * k * (.75 + .25 * fresh); if (sw && !serve && s.jump <= 0) crouch += 0. * k * (1 - .5 * run);      // the stroke is driven from bent knees and hit out of them if (sw && (mode == PREP || mode == SWING) && !serve) crouch += fmax(0., 1.0 - s.c.a[1]) * .24;
-  const double h = s.leg + s.ankh - crouch - .035 * run; d3 acom = O, ax = O;
+  d3 acom = O, ax = O, cv = O; for (int i = 0; i < NP; i++) cv += v[i] * m[i]; cv = cv / s.mt; cv.y = 0;       // balance is a matter of the whole mass, not of the hips
   if (ncont) {
     double y = com.y, vy = pv.y, e = h - y, vyd = e < .03 ? fmax(-1.2, 9. * e) : fmin(9. * e, sqrt(2 * G * .55 * e)), ay = (22. - 6. * run) * (vyd - vy) + G; if (leap && mode == FOLLOW && vy < 0) ay = fmin(ay + 14., 40.); if (s.jump > 0) ay = G + s.jump * 26.; ay = fmin(fmax(ay, 0.), (3.1 + .7 * fresh) * G);
-    if (moving || spd > .3) ax = (5.8 + 1.7 * fresh) * (vdes - vh); else { d3 c = O; for (int i = 0; i < 2; i++) if (ground[i]) c += (d3)s.pin[i]; c.y = 0; if (mode == READY && ncont == 2) c += r * (2 * .035 * k * sin(2 * PI * .8 * s.t_mode)); ax = 30. * (c / (double)ncont - f * .06 - com) - 9. * vh; } ax.y = 0;
-    double la = len(ax), mx = fmin((ground[0] && ground[1] ? .5 * (s.mu[0] + s.mu[1]) : ground[0] ? s.mu[0] : s.mu[1]) * fmax(ay, 4.), 8.2 + 1.3 * fresh); if (la > mx) ax *= mx / la; acom = ax + UP * ay; s.air = 0;
-  } else s.air += dt;
+    if (moving || spd > .3) ax = (5.8 + 1.7 * fresh) * (vdes - cv); else { d3 c = O; for (int i = 0; i < 2; i++) if (ground[i]) c += (d3)s.pin[i]; c.y = 0; if (mode == READY && ncont == 2) c += r * (2 * .035 * k * sin(2 * PI * .8 * s.t_mode)); ax = 30. * (c / (double)ncont - f * .06 - com) - 9. * vh; } ax.y = 0;
+    double la = len(ax), mx = fmin((ground[0] && ground[1] ? .5 * (s.mu[0] + s.mu[1]) : ground[0] ? s.mu[0] : s.mu[1]) * fmax(ay, 4.), 8.2 + 1.3 * fresh); if (la > mx) ax *= mx / la; s.push = (d3)s.push + (ax - (d3)s.push) * fmin(1., dt / .045); ax = bound((d3)s.push, mx); acom = ax + UP * ay; s.air = 0;
+  } else s.air += dt, ax = s.push;                                          // in the air the trunk keeps the lean it will need on landing
   // trunk
   d3 lean = ax * .028 + vh * .006 + fc * (mode == READY || mode == PREP ? .10 : .05) - (d3)s.wind * (.40 * s.rho * k * k * len((d3)s.wind) / (s.mt * G)); if (mode == IDLE || mode == SERVE_WAIT) lean += fc * (.16 * s.tire); if (sw && !serve) lean += fc * (fmax(0., .9 - s.c.a[1]) * .5 + (mode == SWING || mode == FOLLOW && s.t_mode < .25 ? .12 : 0.)); if (mode == IDLE && s.habit == 6) lean += fc * .42;
   if (serve) { const d3 nd = yawdir(s.net_yaw), nr = rightof(nd, H); lean = mode == PREP ? (load ? -nd * .30 - nr * .05 - f * .02 : -nd * .04) : mode == SWING ? nd * .42 - nr * 1.0 : s.t_mode < .45 ? nd * .95 - nr * .12 : nd * .25; }
-  s.lean = (d3)s.lean + (lean - (d3)s.lean) * fmin(1., dt * (serve && mode != PREP ? 17 : 9)); const d3 up = nrm(UP + (d3)s.lean);
+  s.lean = (d3)s.lean + (lean - (d3)s.lean) * fmin(1., dt * (serve && mode != PREP ? 17 : 6.5)); const d3 up = nrm(UP + (d3)s.lean);
   A[PEL] += 900. * (com + UP * (.09 * k) - f * .03 - x[PEL]) + 45. * (pv - v[PEL]); A[NCK] += 650. * (x[PEL] + up * (.47 * k) + f * .02 - x[NCK]) + 45. * (v[PEL] - v[NCK]);
   for (int i = 0; i < 2; i++) A[HPL + i] += 900. * (com + r * ((i ? 1. : -1.) * s.hh) - x[HPL + i]) + 48. * (pv - v[HPL + i]);
   double tilt = serve ? (mode == PREP ? -.45 : mode == SWING ? .70 : mode == FOLLOW ? -.1 : 0.) : .22 * (cl((x[ELR].y - x[NCK].y) / (.30 * k) + .55, 0., 1.) - cl((x[ELL].y - x[NCK].y) / (.30 * k) + .55, 0., 1.));      // the shoulder blade turns up with the raised arm
   d3 rr = nrm(rc - up * X(rc, up) + up * tilt);
   for (int i = 0; i < 2; i++) A[SHL + i] += 1100. * (x[NCK] + rr * ((i ? 1. : -1.) * s.hs) - up * (.035 * k) - x[SHL + i]) + 48. * (v[NCK] - v[SHL + i]);
   d3 look = s.has_look > 0 ? nrm((d3)s.look - x[HED]) : yawdir(s.net_yaw), hd = x[NCK] + nrm(up * .5 + UP * .5) * (.185 * k) + look * (.035 * k); A[HED] += 900. * (hd - x[HED]) + 50. * (v[NCK] - v[HED]);
+  // A leg weighs as much as the pelvis it hangs from: swung forward it turns the hips back. The trunk muscles know the pull of their own limbs and tighten
+  // against it beforehand (anticipatory adjustment); what they add is learnt from the turn that was wanted and the turn that came, up to their strength.
+  // A serve throws the trunk like a whip: muscles that hold it still would only brake it, so they let go; in the other strokes they loosen.
+  const double hold = serve ? 0. : mode == SWING ? 70. : 160.;
+  d3 wish[4]; for (int i = 0; i < 4; i++) { const int a = GIRD[i][0], b = GIRD[i][1]; wish[i] = A[b] - A[a]; const double q = m[a] / (m[a] + m[b]); A[b] += (d3)s.brace[i] * q; A[a] -= (d3)s.brace[i] * (1 - q); }
+  const double hq = m[PEL] / (m[PEL] + m[HPL] + m[HPR]); const d3 tuck = (A[HPL] + A[HPR]) * .5 - A[PEL]; for (int i = 0; i < 2; i++) A[HPL + i] += (d3)s.brace[4] * hq; A[PEL] -= (d3)s.brace[4] * (1 - hq);      // belly and buttocks keep the pelvis from swinging under the spine
   // arms and racket
   const d3 bv = v[NCK], o = x[NCK], nf = {0, 0, s.fz}; d3 racc[3] = {O, O, O}; const int idx[3] = {GRP, TIP, SID};
   if (mode != SWING || !sw) {
@@ -523,6 +542,12 @@ static void step(Body &s, double dt) {
     double q=cl(1.+work/(norm+1e-25),0.,1.);
     for(int i=0;i<NP;i++) if(w[i]) bias[i]+=(p[i]-x[i]-bias[i]-v[i]*dt)*q;
   }
+  for (int i = 0; i < 4; i++) {
+    const int a = GIRD[i][0], b = GIRD[i][1]; const d3 e = nrm(p[b] - p[a]); d3 miss = wish[i] - ((p[b] - x[b] - bias[b]) / dt - (d3)s.v[b] - (p[a] - x[a] - bias[a]) / dt + (d3)s.v[a]) / dt;
+    miss -= e * dot(miss, e); d3 z = (d3)s.brace[i] * (1 - 4. * dt) + miss * .12; s.brace[i] = bound(z - e * dot(z, e), hold);
+  }
+  { auto got = [&](int i) { return ((p[i] - x[i] - bias[i]) / dt - (d3)s.v[i]) / dt; }; const d3 e = nrm((p[HPL] + p[HPR]) * .5 - p[PEL]); d3 miss = tuck - ((got(HPL) + got(HPR)) * .5 - got(PEL)); miss -= e * dot(miss, e);
+    d3 z = (d3)s.brace[4] * (1 - 4. * dt) + miss * .12; s.brace[4] = bound(z - e * dot(z, e), hold); }
   for (int i = 0; i < NP; i++) { if (p[i].y < s.floor[i]) p[i].y = s.floor[i]; d3 vo = s.v[i], vn = (p[i] - x[i] - bias[i]) / dt; for (int j = 0; j < 3; j++) if (i == idx[j]) s.got[j] = (vn - vo) / dt; if (i == HDL) s.goth = (vn - vo) / dt; s.v[i] = vn * (1 - .15 * dt); s.x[i] = p[i]; }
   if (sw) s.sT -= dt; if (s.toss > 0) s.tT -= dt;
 }
@@ -538,7 +563,7 @@ static void begin(Body &s, const double *want, const double *q) {
   s.c = w(0) + v(Q_C); s.a = a; s.l = l; s.n = n; s.u = w(4) + v(Q_U); s.viaT = q[Q_VT]; s.viaA = q[Q_VA]; s.viaF = q[Q_VF]; s.viaY = q[Q_VY]; s.viaL = q[Q_VL]; s.hipgo = q[Q_HIP];
   s.pivot = (d3)s.x[NCK] + (d3)s.v[NCK] * (.5 * s.sT); s.mode = SWING; s.t_mode = 0; s.has_req = 0; for (auto &d : s.dob) d = d3{0, 0, 0};
 }
-constexpr double EFF = 95; static inline double sqr(double x) { return x * x; }
+constexpr double EFF = 95;
 static double attempt(Body s, const double *want, const double *q, d3 goal, double dt, double *miss, double *note) {
   s.goal = goal + d3{q[Q_GX], 0, q[Q_GZ]}; double effort = 0, low = 0; int n = 0; s.hipgo = q[Q_HIP];
   while (s.sT > dt * .5) { if (s.mode == PREP && s.sT < q[Q_TSW]) begin(s, want, q); step(s, dt); if (s.mode == SWING) { d3 e{}; for (int i = 0; i < 3; i++) e += (d3)s.got[i]; e = e / 3.; effort += sqr(dot(e, e)); n++; d3 up = nrm((d3)s.x[NCK] - (d3)s.x[PEL]); low = fmax(low, acos(cl(up.y, -1., 1.)) * 180 / PI); } if (n > 400) break; }
@@ -548,7 +573,7 @@ static double attempt(Body s, const double *want, const double *q, d3 goal, doub
   d3 sh = s.x[SHR], b1 = nrm((d3)s.x[ELR] - sh), b2 = nrm((d3)s.x[WRR] - (d3)s.x[ELR]), sl = nrm(sh - (d3)s.x[SHL]);
   const double flex = acos(cl(dot(b1, b2), -1., 1.)) * 180 / PI, side = dot((d3)s.x[WRR] - sh, sl); auto sq = [](double x) { return x * x; }; const bool fh = s.side > 0;
   note[0] = flex; note[1] = side; note[2] = len(u);
-  return dot(dc, dc) / sq(.02) + dot(du, du) / sq(1.) + dot(dr, dr) / sq(.05) + (fh ? sq(fmax(0., 32 - flex) / 5) + sq(fmax(0., .12 - side) / .04) : 0.) + sq(fmax(0., flex - 66) / 14) + sqrt(effort / fmax(1., n)) / sq(EFF) + (sq(q[Q_GX]) + sq(q[Q_GZ])) * 8 + sq((q[Q_HIP] - .190) / .025) + sq(fmax(0., low - 30) / 7);
+  return dot(dc, dc) / sq(.02) + dot(du, du) / sq(1.) + dot(dr, dr) / sq(.05) + (fh ? sq(fmax(0., 32 - flex) / 5) + sq(fmax(0., .12 - side) / .04) : 0.) + sq(fmax(0., flex - 60) / 12) + sqrt(effort / fmax(1., n)) / sq(EFF) + (sq(q[Q_GX]) + sq(q[Q_GZ])) * 8 + sq((q[Q_HIP] - .190) / .025) + sq(fmax(0., low - 30) / 7);
 }
 static void rehearse(const Body &s, const double *want, Trial &t, double dt, int tries) {
   static const double q0[] = {.30, .10, 1.2, .45, .12, .5, .185, 0, 0, 0}, dq[] = {.04, .02, .25, .10, .07, .25, .02, .14, .07, .07}, lo[] = {.16, .05, .3, .1, -.2, -.3, .09, -.8, -.4, -.4}, hi[] = {.46, .17, 2.2, .85, .5, 1.5, .28, .8, .4, .4};

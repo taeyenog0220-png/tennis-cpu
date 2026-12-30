@@ -211,9 +211,10 @@ def main():
     a.add_argument('--only', choices=['art', 'play'])
     a.add_argument('--dry', action='store_true')
     a.add_argument('--out', help='JSON output path')
+    a.add_argument('--match', default='build/match.npz')
     o = a.parse_args()
     engine.threads(1)
-    T = Tape('build/match.npz')
+    T = Tape(o.match)
     assert .5 <= o.start and o.start + o.frames / 30 <= T.T and o.frames > 0
     results = {}
     for p in (0, 1) if o.player is None else (o.player,):
